@@ -80,7 +80,7 @@
         <div class="card-title"><i data-icon="lock"></i>Set your recovery password</div>
         <p class="muted">This password locks your backups. You'll need it to restore on a new or reinstalled PC. <b>Write it down somewhere safe</b>: nobody, including us, can open your backups without it.</p>
         <div class="grid2">
-          <input type="password" id="pw1" placeholder="Recovery password (8+ characters)" />
+          <input type="password" id="pw1" placeholder="Recovery password (12+ characters)" />
           <input type="password" id="pw2" placeholder="Type it again" />
         </div>
         <div class="row end"><button class="btn primary" id="pw-save">Save password</button></div>
@@ -109,6 +109,7 @@
       <div class="card">
         <div class="card-title"><i data-icon="github"></i>GitHub</div>
         <div id="gh-account" class="row between"></div>
+        <p class="muted small top-gap" id="keyring-note"></p>
         <details class="top-gap" id="client-id-box">
           <summary class="muted small">GitHub app Client ID</summary>
           <p class="muted small">Stream Hub signs in through a GitHub OAuth app with Device Flow turned on. <a href="#" data-link="https://github.com/settings/developers">Your GitHub apps</a></p>

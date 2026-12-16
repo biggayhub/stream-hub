@@ -105,6 +105,8 @@ class Backups {
     const s = this.store.get().backup;
     const items = [];
     for (const a of this.apps.installed()) {
+      // Never back up Stream Hub's own data: it holds the GitHub sign-in and the recovery password.
+      if (a.id === 'stream-hub') continue;
       for (const d of a.data || []) {
         const abs = d.startsWith('~') || path.isAbsolute(d) ? expandHome(d) : path.join(a.dir, d);
         items.push({ key: itemKey(`app-${a.id}-${d}`), label: `${a.name}${a.data.length > 1 ? ` (${d})` : ''}`, kind: 'app', appId: a.id, src: abs, restoreTo: toToken(abs, ctx), exists: fs.existsSync(abs), excludes: a.backupExclude || [] });
@@ -215,7 +217,7 @@ class Backups {
       const s = this.store.get();
       const manifest = {
         format: 1, created: new Date().toISOString(), host, hub: this.version,
-        keycheck: (prev && prev.keycheck) || vault.makeKeyCheck(password),
+        keycheck: (prev && prev.keycheck && prev.keycheck.logN) ? prev.keycheck : vault.makeKeyCheck(password),
         settings: { streamRoot: homeToken(ctx.streamRoot), backup: { obs: s.backup.obs, folders: s.backup.folders, keep: s.backup.keep, auto: s.backup.auto }, extraRepos: s.extraRepos },
         apps: this.apps.installed().map((a) => ({ id: a.id, name: a.name, repo: a.repo, version: a.installedVersion, folder: a.folder })),
         items: out,

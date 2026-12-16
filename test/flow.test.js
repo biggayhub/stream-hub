@@ -90,6 +90,8 @@ test('install, back up, wipe, restore', async () => {
   const obs = path.join(HOME, '.config/obs-studio/basic/scenes');
   fs.mkdirSync(obs, { recursive: true });
   fs.writeFileSync(path.join(obs, 'Main.json'), '{"scene":"main"}');
+  fs.mkdirSync(path.join(HOME, '.config/obs-studio/basic/profiles/Untitled'), { recursive: true });
+  fs.writeFileSync(path.join(HOME, '.config/obs-studio/basic/profiles/Untitled/service.json'), '{"settings":{"key":"live_123456789_STREAMKEYSECRET"}}');
   fs.mkdirSync(path.join(HOME, '.config/obs-studio/logs'));
   fs.writeFileSync(path.join(HOME, '.config/obs-studio/logs/x.txt'), 'log');
   fs.mkdirSync(path.join(stream, 'Stingers'), { recursive: true });
@@ -100,7 +102,12 @@ test('install, back up, wipe, restore', async () => {
   const all = await backups.list();
   assert.strictEqual(all.length, 1);
   // No plaintext token in anything uploaded.
-  for (const r of gh.releases['mike/stream-backups']) for (const a of r.assets) assert.ok(!fs.readFileSync(a.url).includes(Buffer.from('TWITCH-TOKEN')));
+  for (const r of gh.releases['mike/stream-backups']) {
+    for (const a of r.assets) {
+      const bytes = fs.readFileSync(a.url);
+      for (const secret of ['TWITCH-TOKEN', 'STREAMKEYSECRET', 'hunter2', 'scene":"main']) assert.ok(!bytes.includes(Buffer.from(secret)), `${secret} found in ${a.name}`);
+    }
+  }
 
   // Second backup with nothing changed reuses the first upload; a change re-uploads only that item.
   await new Promise((r) => setTimeout(r, 1100));
@@ -129,6 +136,7 @@ test('install, back up, wipe, restore', async () => {
   assert.ok(fs.existsSync(path.join(tools, 'OneScreen', 'onescreen')));
   assert.strictEqual(fs.readFileSync(path.join(HOME, '.config/obs-studio/basic/scenes/Main.json'), 'utf8'), '{"scene":"main2"}');
   assert.ok(!fs.existsSync(path.join(HOME, '.config/obs-studio/logs')));
+  assert.ok(fs.readFileSync(path.join(HOME, '.config/obs-studio/basic/profiles/Untitled/service.json'), 'utf8').includes('STREAMKEYSECRET'));
   assert.strictEqual(fs.statSync(path.join(stream, 'Stingers', 'wipe.webm')).size, 5000);
   // Restoring over something that exists keeps the old copy.
   const again = await backups.restore(latest, 'hunter2hunter2', ['obs']);

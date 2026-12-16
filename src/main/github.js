@@ -116,7 +116,7 @@ class GitHub {
   async listMyRepos() {
     const out = [];
     for (let page = 1; page < 20; page++) {
-      const batch = await this.api('GET', `/user/repos?per_page=100&page=${page}&affiliation=owner,collaborator`);
+      const batch = await this.api('GET', `/user/repos?per_page=100&page=${page}&affiliation=owner`);
       if (!batch || !batch.length) break;
       out.push(...batch);
       if (batch.length < 100) break;

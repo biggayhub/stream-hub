@@ -271,6 +271,9 @@ function renderSettings() {
        <button class="btn ghost" id="logout">${icon('logout')}Sign out</button>`
     : `<div class="muted">Not signed in</div><button class="btn primary" data-action="login">${icon('github')}Sign in with GitHub</button>`;
   const lo = $('#logout'); if (lo) lo.onclick = () => safe('logout');
+  $('#keyring-note').innerHTML = S.keyring.strong
+    ? `Your GitHub sign-in and recovery password are kept in Stream Hub's data folder, locked with your desktop keyring (${esc(S.keyring.backend)}). You can revoke Stream Hub's access any time on <a href="#" data-link="https://github.com/settings/applications">GitHub</a>.`
+    : `<span style="color:var(--orange)">Your desktop keyring isn't available, so the GitHub sign-in and recovery password are only protected by file permissions on this PC.</span> You can revoke Stream Hub's access any time on <a href="#" data-link="https://github.com/settings/applications">GitHub</a>.`;
   if (!S.github.clientIdSet) $('#client-id-box').open = true;
   if (document.activeElement !== $('#client-id')) $('#client-id').value = s.githubClientId || '';
   $('#stream-root').textContent = S.streamRoot;

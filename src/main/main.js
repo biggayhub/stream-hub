@@ -2,7 +2,7 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, shell, dialog, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, shell, dialog, Notification, safeStorage } = require('electron');
 
 // ---------- Portable mode (same idea as OneScreen) ----------
 // When Hub runs from a folder with "data" next to it, settings and sign-in live there.
@@ -120,9 +120,20 @@ function state() {
     busy,
     logFile: logFile(),
     obsRunning: obsRunning(),
+    keyring: keyringInfo(),
   };
 }
 function pushState() { send('state', state()); }
+
+// How the GitHub sign-in and recovery password are protected on this PC.
+function keyringInfo() {
+  let backend = 'unknown';
+  try { if (safeStorage.getSelectedStorageBackend) backend = safeStorage.getSelectedStorageBackend(); } catch { /* older Electron */ }
+  let available = false;
+  try { available = safeStorage.isEncryptionAvailable(); } catch { /* no */ }
+  const strong = available && !['basic_text', 'unknown'].includes(backend);
+  return { backend, strong };
+}
 
 function obsRunning() {
   try {
@@ -319,7 +330,7 @@ function wire() {
   h('backup:run', () => runBackup('ui'));
   h('backup:restore', (tag, password, keys) => runRestore(tag, password, keys));
   h('backup:setPassword', async (pw) => {
-    if (!pw || String(pw).length < 8) throw new Error('Use at least 8 characters');
+    if (!pw || String(pw).length < 12) throw new Error('Use at least 12 characters. A short sentence you can remember works well.');
     // If there are backups already, the password must match them.
     try {
       const list = await backups.list();
@@ -376,6 +387,9 @@ app.whenReady().then(async () => {
   backups = new Backups({ gh, apps, store, cacheDir, log, version: app.getVersion(), ctx: () => ({ streamRoot: streamRoot(), toolsDir: toolsDir() }) });
   log(`Stream Hub ${app.getVersion()} starting. Stream folder: ${streamRoot()}`);
   recordSelf();
+  // A backup or restore that was cut off can leave files in the cache; remove them.
+  for (const d of ['work', 'restore']) { try { fs.rmSync(path.join(cacheDir(), d), { recursive: true, force: true }); } catch { /* ignore */ } }
+  log(`Sign-in storage: ${JSON.stringify(keyringInfo())}`);
   wire();
   buildTray();
   createWindow();

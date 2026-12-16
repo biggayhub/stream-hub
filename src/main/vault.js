@@ -1,7 +1,9 @@
 // Packs folders into encrypted archives and unpacks them again. No Electron here, so it can be tested with plain Node.
 //
-// Encrypted file format ("SHB1"):  "SHB1" | salt (16) | iv (12) | AES-256-GCM ciphertext of a .tar.gz | tag (16)
-// The key is scrypt(recovery password, salt). Nothing leaves the PC unencrypted.
+// Encrypted file format:
+//   "SHB2" | log2(N) (1 byte) | salt (16) | iv (12) | AES-256-GCM ciphertext of a .tar.gz | tag (16)
+//   "SHB1" | salt (16) | iv (12) | ciphertext | tag (16)          (0.1.x, N = 2^15; still readable)
+// The key is scrypt(recovery password, salt, N, r=8, p=1). Nothing leaves the PC unencrypted.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -9,22 +11,26 @@ const { spawn } = require('child_process');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
 
-const MAGIC = Buffer.from('SHB1');
-const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 128 * 1024 * 1024 };
+const MAGIC1 = Buffer.from('SHB1');
+const MAGIC2 = Buffer.from('SHB2');
+// N = 2^17 (128 MB of memory per guess), the OWASP-recommended minimum for scrypt.
+const LOG_N = 17;
+const LOG_N_V1 = 15;
 
-function deriveKey(password, salt) {
-  return crypto.scryptSync(String(password).normalize('NFC'), salt, 32, SCRYPT);
+function deriveKey(password, salt, logN = LOG_N) {
+  if (logN < 14 || logN > 20) throw new Error('Backup file has bad key settings');
+  return crypto.scryptSync(String(password).normalize('NFC'), salt, 32, { N: 2 ** logN, r: 8, p: 1, maxmem: 2 ** logN * 8 * 128 * 2 });
 }
 
 // A small check value stored with each backup, so a wrong password is caught before anything is restored.
 function makeKeyCheck(password) {
   const salt = crypto.randomBytes(16);
   const key = deriveKey(password, salt);
-  return { salt: salt.toString('base64'), check: crypto.createHmac('sha256', key).update('stream-hub-keycheck').digest('base64') };
+  return { logN: LOG_N, salt: salt.toString('base64'), check: crypto.createHmac('sha256', key).update('stream-hub-keycheck').digest('base64') };
 }
 function verifyKeyCheck(password, kc) {
   if (!kc) return true;
-  const key = deriveKey(password, Buffer.from(kc.salt, 'base64'));
+  const key = deriveKey(password, Buffer.from(kc.salt, 'base64'), kc.logN || LOG_N_V1);
   const want = Buffer.from(kc.check, 'base64');
   const got = crypto.createHmac('sha256', key).update('stream-hub-keycheck').digest();
   return want.length === got.length && crypto.timingSafeEqual(want, got);
@@ -67,7 +73,7 @@ async function packEncrypted(srcPath, outFile, password, { excludes = [], onByte
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', deriveKey(password, salt), iv);
   const out = fs.createWriteStream(outFile, { mode: 0o600 });
-  out.write(Buffer.concat([MAGIC, salt, iv]));
+  out.write(Buffer.concat([MAGIC2, Buffer.from([LOG_N]), salt, iv]));
   await pipeline(tar.stdout, counter(onBytes), cipher, out, { end: false }).catch((e) => { tar.kill(); throw e; });
   await tarDone;
   await new Promise((resolve, reject) => out.end(cipher.getAuthTag(), (e) => (e ? reject(e) : resolve())));
@@ -78,19 +84,23 @@ async function packEncrypted(srcPath, outFile, password, { excludes = [], onByte
 async function decryptParts(parts, password, outFile) {
   const total = parts.reduce((s, p) => s + fs.statSync(p).size, 0);
   if (total < 48) throw new Error('Backup file is too small or damaged');
-  const head = Buffer.alloc(32);
+  const head = Buffer.alloc(33);
   const fd = fs.openSync(parts[0], 'r');
-  fs.readSync(fd, head, 0, 32, 0);
+  fs.readSync(fd, head, 0, 33, 0);
   fs.closeSync(fd);
-  if (!head.subarray(0, 4).equals(MAGIC)) throw new Error('Not a Stream Hub backup file');
-  const salt = head.subarray(4, 20);
-  const iv = head.subarray(20, 32);
+  let logN; let off;
+  if (head.subarray(0, 4).equals(MAGIC2)) { logN = head[4]; off = 5; }
+  else if (head.subarray(0, 4).equals(MAGIC1)) { logN = LOG_N_V1; off = 4; }
+  else throw new Error('Not a Stream Hub backup file');
+  const salt = head.subarray(off, off + 16);
+  const iv = head.subarray(off + 16, off + 28);
+  const bodyStart = off + 28;
   // Read the tag from the last 16 bytes across the parts.
   const tag = readTail(parts, 16);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', deriveKey(password, salt), iv);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', deriveKey(password, salt, logN), iv);
   decipher.setAuthTag(tag);
   const out = fs.createWriteStream(outFile, { mode: 0o600 });
-  const body = rangeStream(parts, 32, total - 16 - 1);
+  const body = rangeStream(parts, bodyStart, total - 16 - 1);
   try {
     await pipeline(body, decipher, out);
   } catch (e) {

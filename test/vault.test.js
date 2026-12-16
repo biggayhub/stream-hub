@@ -70,3 +70,33 @@ test('versions and assets', () => {
   assert.strictEqual(m.id, 'my-cool-tool');
   assert.deepStrictEqual(m.data, ['data']);
 });
+
+test('old SHB1 files (0.1.x) still decrypt', async () => {
+  const root = tmpdir();
+  fs.mkdirSync(path.join(root, 'd'));
+  fs.writeFileSync(path.join(root, 'd', 'f.txt'), 'old');
+  const tgz = path.join(root, 'in.tar.gz');
+  require('child_process').execFileSync('tar', ['-czf', tgz, '-C', root, 'd']);
+  const salt = crypto.randomBytes(16); const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync('pw-old-format', salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 128 * 1024 * 1024 });
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const body = Buffer.concat([c.update(fs.readFileSync(tgz)), c.final()]);
+  const enc = path.join(root, 'old.shb');
+  fs.writeFileSync(enc, Buffer.concat([Buffer.from('SHB1'), salt, iv, body, c.getAuthTag()]));
+  const out = path.join(root, 'out.tar.gz');
+  await vault.decryptParts([enc], 'pw-old-format', out);
+  assert.strictEqual(await vault.unpack(out, path.join(root, 'r')), 'd');
+  const kcOld = { salt: salt.toString('base64'), check: crypto.createHmac('sha256', key).update('stream-hub-keycheck').digest('base64') };
+  assert.ok(vault.verifyKeyCheck('pw-old-format', kcOld));
+});
+
+test('new files use scrypt N=2^17', async () => {
+  const root = tmpdir();
+  fs.mkdirSync(path.join(root, 'x'));
+  const enc = path.join(root, 'x.shb');
+  await vault.packEncrypted(path.join(root, 'x'), enc, 'some long password');
+  const head = fs.readFileSync(enc).subarray(0, 5);
+  assert.strictEqual(head.subarray(0, 4).toString(), 'SHB2');
+  assert.strictEqual(head[4], 17);
+  assert.strictEqual(vault.makeKeyCheck('a').logN, 17);
+});
