@@ -1,0 +1,11 @@
+{
+  "id": "stream-hub",
+  "name": "Stream Hub",
+  "description": "Installs, updates and backs up your stream tools, OBS settings and stream assets.",
+  "folder": "StreamHub",
+  "run": "./streamhub",
+  "icon": "assets/icon.png",
+  "data": ["data"],
+  "desktopId": "streamhub",
+  "wmClass": "Stream Hub"
+}

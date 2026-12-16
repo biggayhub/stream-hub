@@ -1,0 +1,48 @@
+# When the version in package.json changes on main, build the Linux packages and publish them
+# as a GitHub release named v<version>. Stream Hub picks the new release up as an update.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  # Tests run first, so a broken build is never published.
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is this version already released?
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v4
+        if: steps.v.outputs.skip != 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Tools for the pacman package
+        if: steps.v.outputs.skip != 'true'
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools
+      - if: steps.v.outputs.skip != 'true'
+        run: npm ci
+      - name: Tests
+        if: steps.v.outputs.skip != 'true'
+        run: npm test
+      - name: Build
+        if: steps.v.outputs.skip != 'true'
+        run: npx electron-builder --linux tar.gz pacman --publish never
+      - name: Publish release
+        if: steps.v.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.v.outputs.tag }}"
+          NOTES="$(git log -1 --format=%B)"
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "Stream Hub ${TAG#v}" --notes "$NOTES" dist/*.tar.gz dist/*.pacman

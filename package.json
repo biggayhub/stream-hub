@@ -1,0 +1,68 @@
+{
+  "name": "stream-hub",
+  "productName": "Stream Hub",
+  "version": "0.1.0",
+  "description": "Installs, updates and backs up Mike's stream tools, OBS settings and stream assets.",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist:linux": "electron-builder --linux tar.gz pacman"
+  },
+  "author": {
+    "name": "Mike",
+    "email": "stream-hub@users.noreply.github.com"
+  },
+  "license": "UNLICENSED",
+  "homepage": "https://github.com/biggayhub/stream-hub",
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "app.streamhub.manager",
+    "productName": "Stream Hub",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "linux": {
+      "target": [
+        "tar.gz",
+        "pacman"
+      ],
+      "icon": "assets/icon.png",
+      "category": "AudioVideo",
+      "executableName": "streamhub",
+      "synopsis": "Installs, updates and backs up your stream tools",
+      "maintainer": "Mike",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "Stream Hub"
+        }
+      },
+      "artifactName": "stream-hub-linux-x64.${ext}"
+    },
+    "pacman": {
+      "depends": [
+        "gtk3",
+        "nss",
+        "alsa-lib",
+        "tar",
+        "gzip",
+        "xdg-utils"
+      ]
+    },
+    "afterPack": "build/afterPack.js",
+    "extraFiles": [
+      {
+        "from": "streamhub.json",
+        "to": "streamhub.json"
+      }
+    ]
+  }
+}

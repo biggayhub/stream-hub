@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: https://avatars.githubusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Stream Hub</title>
+  <link rel="stylesheet" href="shared/fonts.css" />
+  <link rel="stylesheet" href="hub.css" />
+  <script src="shared/icons.js"></script>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="traffic">
+      <button class="tl red" data-win="close" title="Close (keeps running in the tray)"></button>
+      <button class="tl yellow" data-win="min" title="Minimise"></button>
+      <button class="tl green" data-win="max" title="Zoom"></button>
+    </div>
+    <div class="title">Stream Hub</div>
+    <div class="spacer"></div>
+    <div id="busy-chip" class="busy-chip hidden"><span class="spinner"></span><span id="busy-text"></span></div>
+    <button id="account" class="account"></button>
+  </header>
+
+  <nav id="nav">
+    <button data-page="apps" class="active"><i class="ico" data-icon="apps"></i>Apps<span class="badge-count hidden" id="update-count"></span></button>
+    <button data-page="backups"><i class="ico" data-icon="cloud"></i>Backups</button>
+    <button data-page="settings"><i class="ico" data-icon="settings"></i>Settings</button>
+    <div class="grow"></div>
+    <div class="nav-foot" id="nav-foot"></div>
+  </nav>
+
+  <main id="main">
+    <!-- ================= Apps ================= -->
+    <section class="page active" id="page-apps">
+      <div class="page-head">
+        <div>
+          <h1>Your tools</h1>
+          <p class="muted" id="apps-sub">Everything installs into your Stream folder.</p>
+        </div>
+        <div class="row">
+          <button class="btn ghost" id="refresh"><i data-icon="refresh"></i>Check for updates</button>
+          <button class="btn primary hidden" id="update-all"><i data-icon="download"></i>Update all</button>
+        </div>
+      </div>
+
+      <div id="welcome" class="hero hidden">
+        <img src="../../assets/icon.png" alt="" />
+        <h2>Welcome to Stream Hub</h2>
+        <p>Sign in with GitHub to install your tools, get updates and keep everything backed up.</p>
+        <button class="btn primary big" data-action="login"><i data-icon="github"></i>Sign in with GitHub</button>
+        <p class="muted small" id="welcome-note"></p>
+      </div>
+
+      <div id="app-list" class="app-list"></div>
+
+      <details class="card add-app" id="add-app">
+        <summary><i data-icon="plus"></i>Add an app from GitHub</summary>
+        <p class="muted small">Apps show up here by themselves when their GitHub repo has the topic <b>stream-hub</b>. To add one by hand, type its repo.</p>
+        <div class="row">
+          <input type="text" id="add-repo" placeholder="biggayhub/my-tool" spellcheck="false" />
+          <button class="btn" id="add-repo-btn">Add</button>
+        </div>
+      </details>
+    </section>
+
+    <!-- ================= Backups ================= -->
+    <section class="page" id="page-backups">
+      <div class="page-head">
+        <div>
+          <h1>Backups</h1>
+          <p class="muted">Encrypted on this PC with your recovery password, then saved to your private GitHub.</p>
+        </div>
+        <button class="btn primary" id="backup-now"><i data-icon="cloud"></i>Back up now</button>
+      </div>
+
+      <div class="card status-card" id="backup-status"></div>
+
+      <div class="card hidden" id="password-card">
+        <div class="card-title"><i data-icon="lock"></i>Set your recovery password</div>
+        <p class="muted">This password locks your backups. You'll need it to restore on a new or reinstalled PC. <b>Write it down somewhere safe</b>: nobody, including us, can open your backups without it.</p>
+        <div class="grid2">
+          <input type="password" id="pw1" placeholder="Recovery password (8+ characters)" />
+          <input type="password" id="pw2" placeholder="Type it again" />
+        </div>
+        <div class="row end"><button class="btn primary" id="pw-save">Save password</button></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">What gets backed up</div>
+        <div id="plan" class="list"></div>
+        <div class="row between top-gap">
+          <label class="toggle"><input type="checkbox" id="opt-obs" /><span></span>Back up OBS settings</label>
+          <button class="btn ghost" id="add-folder"><i data-icon="plus"></i>Add a folder</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><i data-icon="restore"></i>Restore</div>
+        <p class="muted small">Pick a backup to put your tools, settings, logins, OBS and assets back. Anything it replaces is kept next to it as "…before-restore".</p>
+        <div id="backup-list" class="list"></div>
+      </div>
+    </section>
+
+    <!-- ================= Settings ================= -->
+    <section class="page" id="page-settings">
+      <div class="page-head"><div><h1>Settings</h1></div></div>
+
+      <div class="card">
+        <div class="card-title"><i data-icon="github"></i>GitHub</div>
+        <div id="gh-account" class="row between"></div>
+        <details class="top-gap" id="client-id-box">
+          <summary class="muted small">GitHub app Client ID</summary>
+          <p class="muted small">Stream Hub signs in through a GitHub OAuth app with Device Flow turned on. <a href="#" data-link="https://github.com/settings/developers">Your GitHub apps</a></p>
+          <div class="row"><input type="text" id="client-id" placeholder="Ov23li…" spellcheck="false" /><button class="btn" id="client-id-save">Save</button></div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><i data-icon="folder"></i>Stream folder</div>
+        <div class="row between">
+          <div><div id="stream-root" class="mono"></div><div class="muted small">Tools install into its Tools folder.</div></div>
+          <div class="row"><button class="btn ghost" id="open-root">Open</button><button class="btn" id="choose-root">Change…</button></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Behaviour</div>
+        <label class="toggle line"><input type="checkbox" id="opt-login" /><span></span>Start Stream Hub when I log in</label>
+        <label class="toggle line"><input type="checkbox" id="opt-hidden" /><span></span>Start in the tray (no window)</label>
+        <label class="toggle line"><input type="checkbox" id="opt-autobackup" /><span></span>Back up automatically once a day</label>
+        <label class="toggle line"><input type="checkbox" id="opt-autoupdate" /><span></span>Install app updates automatically</label>
+        <div class="row between line">
+          <span>Backups to keep on GitHub</span>
+          <select id="opt-keep"><option>3</option><option>5</option><option>7</option><option>14</option><option>30</option></select>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">About</div>
+        <div class="row between"><span class="muted" id="about"></span><button class="btn ghost" id="open-log">Open log</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Sign-in sheet -->
+<div class="sheet-bg hidden" id="login-sheet">
+  <div class="sheet">
+    <i class="sheet-icon" data-icon="github"></i>
+    <h2>Sign in with GitHub</h2>
+    <p class="muted">Your browser opened GitHub. Type this code there:</p>
+    <div class="code" id="login-code">····-····</div>
+    <div class="row center">
+      <button class="btn" id="copy-code"><i data-icon="copy"></i>Copy code</button>
+      <button class="btn ghost" id="open-device"><i data-icon="external"></i>Open GitHub again</button>
+    </div>
+    <p class="muted small waiting"><span class="spinner"></span>Waiting for you to approve…</p>
+    <button class="btn ghost" data-close-sheet>Cancel</button>
+  </div>
+</div>
+
+<!-- Restore sheet -->
+<div class="sheet-bg hidden" id="restore-sheet">
+  <div class="sheet wide">
+    <h2 id="restore-title">Restore</h2>
+    <p class="muted small" id="restore-sub"></p>
+    <div id="restore-items" class="list checklist"></div>
+    <p class="warn hidden" id="obs-warn"><i data-icon="alert"></i>Close OBS before restoring its settings.</p>
+    <input type="password" id="restore-pw" placeholder="Recovery password" />
+    <div id="restore-report" class="list hidden"></div>
+    <div class="row end">
+      <button class="btn ghost" data-close-sheet>Cancel</button>
+      <button class="btn primary" id="restore-go"><i data-icon="restore"></i>Restore</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm sheet -->
+<div class="sheet-bg hidden" id="confirm-sheet">
+  <div class="sheet">
+    <h2 id="confirm-title"></h2>
+    <p class="muted" id="confirm-body"></p>
+    <label class="toggle line hidden" id="confirm-extra-wrap"><input type="checkbox" id="confirm-extra" /><span></span><em id="confirm-extra-label"></em></label>
+    <div class="row end">
+      <button class="btn ghost" data-close-sheet>Cancel</button>
+      <button class="btn danger" id="confirm-go"></button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+<script src="hub.js"></script>
+</body>
+</html>
