@@ -121,6 +121,7 @@ function state() {
     logFile: logFile(),
     obsRunning: obsRunning(),
     keyring: keyringInfo(),
+    selfInstall: selfInstallInfo(),
   };
 }
 function pushState() { send('state', state()); }
@@ -300,17 +301,88 @@ function recordSelf() {
   } catch (e) { log('Could not record version:', e.message); }
 }
 
+// ---------- installing Hub itself ----------
+// Run straight from an unpacked download, Hub offers a button that copies it into Stream/Tools/StreamHub.
+function selfTarget() { return path.join(toolsDir(), 'StreamHub'); }
+function selfInstallInfo() {
+  if (!app.isPackaged || process.platform !== 'linux') return { needed: false };
+  return { needed: path.resolve(APP_DIR) !== path.resolve(selfTarget()), target: selfTarget(), from: APP_DIR };
+}
+
+async function selfInstall() {
+  const { spawn } = require('child_process');
+  const { waitExit } = require('./vault');
+  const target = selfTarget();
+  const noAsar = process.noAsar;
+  process.noAsar = true;
+  try {
+    fs.mkdirSync(target, { recursive: true });
+    // Replace the program files, keep any data folder that's already there.
+    for (const e of fs.readdirSync(target)) if (e !== 'data') fs.rmSync(path.join(target, e), { recursive: true, force: true });
+    for (const e of fs.readdirSync(APP_DIR)) {
+      if (e === 'data') continue;
+      await waitExit(spawn('cp', ['-a', path.join(APP_DIR, e), path.join(target, e)], { stdio: ['ignore', 'ignore', 'pipe'] }), 'Copying');
+    }
+    // Bring settings and sign-in along from where this copy kept them.
+    const data = path.join(target, 'data');
+    fs.mkdirSync(data, { recursive: true });
+    for (const f of ['settings.json', 'secrets.bin']) {
+      const from = path.join(app.getPath('userData'), f);
+      const to = path.join(data, f);
+      if (fs.existsSync(from) && !fs.existsSync(to)) fs.copyFileSync(from, to);
+    }
+  } finally { process.noAsar = noAsar; }
+  log(`Installed Stream Hub into ${target}`);
+  // Hand over to the installed copy, which removes this one.
+  app.releaseSingleInstanceLock();
+  const passOn = process.argv.filter((a) => a === '--no-sandbox');
+  const child = spawn(path.join(target, 'streamhub'), ['--install', `--cleanup=${APP_DIR}`, ...passOn], { detached: true, stdio: 'ignore' });
+  child.unref();
+  quitting = true;
+  setTimeout(() => app.exit(0), 200);
+}
+
+// Deletes the unpacked download a self-install came from, if it really is a Stream Hub folder.
+function cleanupOldCopy() {
+  const arg = process.argv.find((a) => a.startsWith('--cleanup='));
+  if (!arg) return;
+  const dir = path.resolve(arg.slice('--cleanup='.length));
+  if (dir === path.resolve(APP_DIR) || dir === '/' || dir === os.homedir()) return;
+  if (!fs.existsSync(path.join(dir, 'streamhub-bin')) || !fs.existsSync(path.join(dir, 'streamhub.json'))) return;
+  setTimeout(() => {
+    const noAsar = process.noAsar;
+    process.noAsar = true;
+    try { fs.rmSync(dir, { recursive: true, force: true }); log(`Removed old copy ${dir}`); } catch (e) { log('Cleanup failed:', e.message); }
+    finally { process.noAsar = noAsar; }
+  }, 3000);
+}
+
 // ---------- IPC ----------
 function wire() {
   const h = (name, fn) => ipcMain.handle(name, async (_e, ...args) => {
     try { return { ok: true, value: await fn(...args) }; } catch (e) { log(`${name} failed:`, e.message); return { ok: false, error: e.message }; }
   });
   h('state', () => state());
+  h('self:install', () => selfInstall());
   h('login', () => startLogin());
   h('logout', () => { if (loginAbort) loginAbort.stop = true; store.setSecrets({ githubToken: null, githubUser: null, githubAvatar: null }); apps.remote.clear(); pushState(); });
   h('apps:refresh', () => refreshApps());
   h('apps:install', (id) => installApp(id));
   h('apps:updateAll', () => updateAll(false));
+  h('apps:installFile', async () => {
+    if (busy) throw new Error('Wait for the current task to finish');
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choose the app to install (a .zip or .tar.gz)', defaultPath: path.join(os.homedir(), 'Downloads'),
+      properties: ['openFile'], filters: [{ name: 'App packages', extensions: ['zip', 'gz', 'tgz'] }, { name: 'All files', extensions: ['*'] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return null;
+    setBusy({ kind: 'install', id: '', text: 'Installing', pct: 0 });
+    try {
+      const a = await apps.installFromFile(r.filePaths[0], (p) => setBusy({ kind: 'install', id: '', text: p.text, pct: p.pct }));
+      log(`Installed ${a.id} from ${r.filePaths[0]}`);
+      return a.name;
+    } finally { setBusy(null); pushState(); }
+  });
   h('apps:launch', (id) => apps.launch(id, openLink));
   h('apps:uninstall', (id, removeData) => { apps.uninstall(id, removeData); pushState(); });
   h('apps:openFolder', (id) => { const a = apps.findInstalled(id); shell.openPath(a ? a.dir : toolsDir()); });
@@ -394,10 +466,13 @@ app.whenReady().then(async () => {
   buildTray();
   createWindow();
   if (INSTALLING) { try { installDesktop(); log('Installed menu entry'); } catch (e) { log('Desktop install failed:', e); } }
+  cleanupOldCopy();
   if (!process.argv.includes('--hidden') || !tray) showWindow();
   if (store.get().updates.checkOnStart) refreshApps().then(() => { if (store.get().updates.auto) updateAll(true); }).catch(() => {});
   startTimers();
   if (process.env.STREAMHUB_SNAP) snapAndQuit(process.env.STREAMHUB_SNAP);
+  // Dev aid for testing the Install button without clicking.
+  if (process.env.STREAMHUB_TEST_SELF_INSTALL && selfInstallInfo().needed) setTimeout(() => selfInstall().catch((e) => log('Self-install failed:', e)), 1500);
 });
 
 // Dev aid: STREAMHUB_SNAP=/dir saves screenshots of each page, then quits.

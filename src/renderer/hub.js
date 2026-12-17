@@ -80,6 +80,8 @@ function renderApps() {
   const signed = !!S.github.user;
   const list = S.apps;
   $('#welcome').classList.toggle('hidden', signed);
+  $('#self-install').classList.toggle('hidden', !(S.selfInstall && S.selfInstall.needed));
+  if (S.selfInstall && S.selfInstall.target) $('#self-target').textContent = S.selfInstall.target.replace(/^\/home\/[^/]+/, '~');
   $('#welcome-note').textContent = S.github.clientIdSet ? '' : 'First add the GitHub Client ID in Settings.';
   $('#apps-sub').textContent = `Everything installs into ${S.toolsDir.replace(/^\/home\/[^/]+/, '~')}`;
   const updates = list.filter((a) => a.installed && a.updateAvailable && a.canInstall);
@@ -152,7 +154,7 @@ function openMenu(e, a) {
     if (m.dataset.m === 'github') window.hub.openLink(`https://github.com/${a.repo}`);
     if (m.dataset.m === 'reinstall') install(a.id);
     if (m.dataset.m === 'remove') {
-      const ok = await confirmSheet(`Uninstall ${a.name}?`, 'Its settings and login are kept, so reinstalling picks up where you left off.', 'Uninstall', 'Also delete its settings and login');
+      const ok = await confirmSheet(`Uninstall ${a.name}?`, 'Removes the app and its menu entry. Its settings and login are kept, so reinstalling picks up where you left off.', 'Uninstall', 'Also delete its settings and login');
       if (ok) { await safe('uninstall', a.id, ok.extra); toast(`${a.name} removed`); }
     }
   };
@@ -304,9 +306,17 @@ $('#refresh').onclick = async () => {
   if (r) { const n = r.filter((a) => a.updateAvailable && a.installed).length; toast(n ? `${n} update${n > 1 ? 's' : ''} available` : 'Everything is up to date'); }
 };
 $('#update-all').onclick = () => safe('updateAll');
+$('#install-file').onclick = async () => { const n = await safe('installFile'); if (n) toast(`${n} is installed. Find it in your app menu too.`, 'ok'); };
 $('#add-repo-btn').onclick = async () => {
   const name = await safe('addRepo', $('#add-repo').value);
   if (name) { $('#add-repo').value = ''; toast(`Added ${name}`, 'ok'); }
+};
+
+$('#self-install-btn').onclick = async () => {
+  $('#self-install-btn').disabled = true;
+  $('#self-install-btn').textContent = 'Installing…';
+  const r = await safe('selfInstall');
+  if (r === undefined) { $('#self-install-btn').disabled = false; $('#self-install-btn').textContent = 'Install'; }
 };
 
 // ---------- sign-in ----------

@@ -44,6 +44,15 @@
         </div>
       </div>
 
+      <div id="self-install" class="card banner hidden">
+        <img src="../../assets/icon.png" alt="" />
+        <div class="grow">
+          <b>Finish installing Stream Hub</b>
+          <div class="muted small">Puts Stream Hub in <span id="self-target" class="mono"></span>, adds it to your app menu and starts it when you log in.</div>
+        </div>
+        <button class="btn primary" id="self-install-btn">Install</button>
+      </div>
+
       <div id="welcome" class="hero hidden">
         <img src="../../assets/icon.png" alt="" />
         <h2>Welcome to Stream Hub</h2>
@@ -54,11 +63,15 @@
 
       <div id="app-list" class="app-list"></div>
 
+      <div class="card add-row">
+        <div class="grow"><b>Add an app</b><div class="muted small">Got a .zip from ChatGPT or another AI? Install it from the file. Apps in your GitHub with a streamhub.json show up here by themselves.</div></div>
+        <button class="btn primary" id="install-file"><i data-icon="download"></i>Install from a file…</button>
+      </div>
       <details class="card add-app" id="add-app">
-        <summary><i data-icon="plus"></i>Add an app from GitHub</summary>
-        <p class="muted small">Apps show up here by themselves when their GitHub repo has the topic <b>stream-hub</b>. To add one by hand, type its repo.</p>
+        <summary><i data-icon="github"></i>Add an app from someone else's GitHub</summary>
+        <p class="muted small">Type the repo, for example someone/their-tool. Only add apps from people you trust: Stream Hub runs them.</p>
         <div class="row">
-          <input type="text" id="add-repo" placeholder="biggayhub/my-tool" spellcheck="false" />
+          <input type="text" id="add-repo" placeholder="owner/repo" spellcheck="false" />
           <button class="btn" id="add-repo-btn">Add</button>
         </div>
       </details>

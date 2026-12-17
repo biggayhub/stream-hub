@@ -37,7 +37,10 @@ jobs:
         run: npm test
       - name: Build
         if: steps.v.outputs.skip != 'true'
-        run: npx electron-builder --linux tar.gz pacman --publish never
+        run: |
+          npx electron-builder --linux tar.gz pacman --publish never
+          node build/patch-manifest.js
+          node build/make-installer.js
       - name: Publish release
         if: steps.v.outputs.skip != 'true'
         env:
@@ -45,4 +48,4 @@ jobs:
         run: |
           TAG="${{ steps.v.outputs.tag }}"
           NOTES="$(git log -1 --format=%B)"
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "Stream Hub ${TAG#v}" --notes "$NOTES" dist/*.tar.gz dist/*.pacman
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "Stream Hub ${TAG#v}" --notes "$NOTES" dist/*.tar.gz dist/*.pacman dist/app.asar dist/app-patch.json dist/Install-Stream-Hub.desktop

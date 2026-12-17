@@ -4,11 +4,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 const call = (name) => (...args) => ipcRenderer.invoke(name, ...args);
 contextBridge.exposeInMainWorld('hub', {
   state: call('state'),
+  selfInstall: call('self:install'),
   login: call('login'),
   logout: call('logout'),
   refresh: call('apps:refresh'),
   install: call('apps:install'),
   updateAll: call('apps:updateAll'),
+  installFile: call('apps:installFile'),
   launch: call('apps:launch'),
   uninstall: call('apps:uninstall'),
   openFolder: call('apps:openFolder'),

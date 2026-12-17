@@ -79,6 +79,7 @@ class Apps {
       const m = readJson(path.join(dir, MANIFEST));
       if (!m) continue;
       const st = readJson(path.join(dir, STATE)) || {};
+      if (st.removed) continue;
       out.push({ ...normalizeManifest(m, { folder: d.name }), folder: d.name, dir, installedVersion: st.version || m.version || null, repo: st.repo || m.repo || null, installedAt: st.at || null });
     }
     return out;
@@ -197,55 +198,70 @@ class Apps {
 
   // ---------- install / update ----------
   // Downloads the latest build and puts it in Tools/<folder>, keeping the app's data folders.
+  // Inside Electron, fs treats .asar files as folders; switch that off while moving app files around.
   async install(id, onProgress = () => {}) {
+    const before = process.noAsar;
+    process.noAsar = true;
+    try { return await this.installInner(id, onProgress); } finally { process.noAsar = before; }
+  }
+
+  async installInner(id, onProgress) {
     let info = this.remote.get(id);
     if (!info) { await this.refreshRemote(); info = this.remote.get(id); }
     if (!info) throw new Error(`Could not find ${id} on GitHub`);
     if (!info.asset) throw new Error(`${info.manifest.name} has no Linux build in its latest release`);
     const m = info.manifest;
     const tools = this.toolsDir();
-    const downloads = path.join(tools, 'downloads');
-    fs.mkdirSync(downloads, { recursive: true });
-    const file = path.join(downloads, info.asset.name);
 
-    onProgress({ step: 'download', pct: 0, text: `Downloading ${m.name} ${info.version}` });
-    await this.gh.downloadAsset(info.asset, file, (got, total) => onProgress({ step: 'download', pct: total ? got / total : 0, text: `Downloading ${m.name} ${info.version}` }));
-
-    onProgress({ step: 'unpack', text: 'Unpacking' });
     const stamp = Date.now();
     const target = path.join(tools, m.folder);
     const fresh = path.join(tools, `.${m.folder}.new-${stamp}`);
     fs.mkdirSync(fresh, { recursive: true });
+    const label = `${m.name} ${info.version}`;
+    let file = null;
     try {
-      await extractInto(file, fresh, m);
-      // The repo's manifest wins (it may be newer than one inside the build).
-      fs.writeFileSync(path.join(fresh, MANIFEST), JSON.stringify({ ...readJson(path.join(fresh, MANIFEST)), ...stripRuntime(m), version: info.version }, null, 2));
-      fs.writeFileSync(path.join(fresh, STATE), JSON.stringify({ version: info.version, repo: info.repo, at: new Date().toISOString(), asset: info.asset.name }, null, 2));
-
-      // Keep settings, logins and logs from the current install.
-      if (fs.existsSync(target)) {
-        for (const d of m.data) {
-          if (d.startsWith('~') || path.isAbsolute(d)) continue;
-          const from = path.join(target, d);
-          const to = path.join(fresh, d);
-          if (fs.existsSync(from)) { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); }
+      // Small update: same Electron runtime as what's installed, so only swap in the app's own files.
+      const patchAsset = (info.release.assets || []).find((a) => a.name === 'app-patch.json');
+      let patch = null;
+      if (patchAsset && fs.existsSync(target)) {
+        try { patch = JSON.parse(await this.gh.assetText(patchAsset)); } catch { patch = null; }
+        if (patch && (!patch.runtime || patch.runtime !== runtimeId(target))) patch = null;
+      }
+      if (patch) {
+        onProgress({ step: 'copy', text: `Preparing ${label}` });
+        const keep = new Set(m.data.filter((d) => !d.startsWith('~') && !path.isAbsolute(d)).map((d) => d.split('/')[0]));
+        for (const e of fs.readdirSync(target)) {
+          if (keep.has(e)) continue;
+          const st = fs.lstatSync(path.join(target, e));
+          if (st.isDirectory()) { fs.mkdirSync(path.join(fresh, e)); await copyTree(path.join(target, e), path.join(fresh, e)); }
+          else await waitExit(spawn('cp', ['-a', path.join(target, e), path.join(fresh, e)], { stdio: ['ignore', 'ignore', 'pipe'] }), 'Copying');
         }
+        {
+          for (const f of patch.files || []) {
+            const asset = info.release.assets.find((a) => a.name === f.asset);
+            if (!asset) throw new Error(`Update file ${f.asset} is missing`);
+            const dest = path.join(fresh, f.path);
+            if (!dest.startsWith(fresh + path.sep)) throw new Error('Bad update file path');
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+            await this.gh.downloadAsset(asset, `${dest}.download`, (got, total) => onProgress({ step: 'download', pct: total ? got / total : 0, text: `Downloading ${label} (small update)` }));
+            fs.renameSync(`${dest}.download`, dest);
+          }
+        }
+      } else {
+        const downloads = path.join(tools, 'downloads');
+        fs.mkdirSync(downloads, { recursive: true });
+        file = path.join(downloads, info.asset.name);
+        onProgress({ step: 'download', pct: 0, text: `Downloading ${label}` });
+        await this.gh.downloadAsset(info.asset, file, (got, total) => onProgress({ step: 'download', pct: total ? got / total : 0, text: `Downloading ${label}` }));
+        onProgress({ step: 'unpack', text: 'Unpacking' });
+        await extractInto(file, fresh, m);
       }
-      for (const d of m.data) {
-        if (d.startsWith('~') || path.isAbsolute(d) || path.extname(d)) continue;
-        fs.mkdirSync(path.join(fresh, d), { recursive: true });
-      }
-
-      onProgress({ step: 'swap', text: 'Finishing' });
-      const old = path.join(tools, `.${m.folder}.old-${stamp}`);
-      if (fs.existsSync(target)) fs.renameSync(target, old);
-      fs.renameSync(fresh, target);
-      if (fs.existsSync(old)) fs.rmSync(old, { recursive: true, force: true });
+      await this.place(m, fresh, target, stamp, { version: info.version, repo: info.repo, asset: info.asset.name }, onProgress);
     } catch (e) {
       fs.rmSync(fresh, { recursive: true, force: true });
       throw e;
     }
-    try { fs.unlinkSync(file); } catch { /* keep going */ }
+    if (file) { try { fs.unlinkSync(file); } catch { /* keep going */ } }
 
     if (m.setup) {
       onProgress({ step: 'setup', text: 'Running first-time setup' });
@@ -256,10 +272,80 @@ class Apps {
     return this.findInstalled(id);
   }
 
+  // Puts an unpacked build (`fresh`) in place of `target`, carrying the app's data folders across.
+  async place(m, fresh, target, stamp, meta, onProgress) {
+    const tools = this.toolsDir();
+    // The repo's manifest wins (it may be newer than one inside the build).
+    fs.writeFileSync(path.join(fresh, MANIFEST), JSON.stringify({ ...readJson(path.join(fresh, MANIFEST)), ...stripRuntime(m), version: meta.version }, null, 2));
+    fs.writeFileSync(path.join(fresh, STATE), JSON.stringify({ ...meta, at: new Date().toISOString() }, null, 2));
+
+    // Keep settings, logins and logs from the current install.
+    if (fs.existsSync(target)) {
+      for (const d of m.data) {
+        if (d.startsWith('~') || path.isAbsolute(d)) continue;
+        const from = path.join(target, d);
+        const to = path.join(fresh, d);
+        if (fs.existsSync(from)) { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); }
+      }
+    }
+    for (const d of m.data) {
+      if (d.startsWith('~') || path.isAbsolute(d) || path.extname(d)) continue;
+      fs.mkdirSync(path.join(fresh, d), { recursive: true });
+    }
+
+    onProgress({ step: 'swap', text: 'Finishing' });
+    const old = path.join(tools, `.${m.folder}.old-${stamp}`);
+    if (fs.existsSync(target)) fs.renameSync(target, old);
+    fs.renameSync(fresh, target);
+    if (fs.existsSync(old)) fs.rmSync(old, { recursive: true, force: true });
+  }
+
+  // Installs or updates an app from a .zip / .tar.gz / .AppImage / folder on this PC (e.g. one ChatGPT made).
+  async installFromFile(file, onProgress = () => {}) {
+    const before = process.noAsar;
+    process.noAsar = true;
+    try { return await this.installFromFileInner(file, onProgress); } finally { process.noAsar = before; }
+  }
+
+  async installFromFileInner(file, onProgress) {
+    const tools = this.toolsDir();
+    fs.mkdirSync(tools, { recursive: true });
+    const stamp = Date.now();
+    const fresh = path.join(tools, `.import.new-${stamp}`);
+    fs.mkdirSync(fresh, { recursive: true });
+    try {
+      onProgress({ step: 'unpack', text: 'Unpacking' });
+      if (fs.statSync(file).isDirectory()) await copyTree(file, fresh);
+      else await extractInto(file, fresh, {});
+      const raw = readJson(path.join(fresh, MANIFEST));
+      if (!raw) throw new Error('There is no streamhub.json in it, so Stream Hub doesn\'t know how to run it. Ask the AI to add one (see the guide).');
+      const m = normalizeManifest(raw);
+      if (!m.run && !m.open) throw new Error('Its streamhub.json needs a "run" or "open" line.');
+      const exe = (m.run || '').match(/^\.\/(\S+)/);
+      if (exe) { try { fs.chmodSync(path.join(fresh, exe[1]), 0o755); } catch { /* not a file in the folder */ } }
+      const target = path.join(tools, m.folder);
+      const now = this.findInstalled(m.id);
+      if (now && now.repo && !raw.repo) m.repo = now.repo;
+      await this.place(m, fresh, target, stamp, { version: m.version || null, repo: m.repo || null, source: 'file' }, onProgress);
+      writeDesktopEntry(this.findInstalled(m.id), this.cacheDir());
+      onProgress({ step: 'done', pct: 1, text: `${m.name} installed` });
+      return this.findInstalled(m.id);
+    } catch (e) {
+      fs.rmSync(fresh, { recursive: true, force: true });
+      throw e;
+    }
+  }
+
   // Removes the app's files. Data folders are kept unless removeData is true.
   uninstall(id, removeData = false) {
     const a = this.findInstalled(id);
     if (!a) return;
+    const before = process.noAsar;
+    process.noAsar = true;
+    try { this.uninstallInner(a, id, removeData); } finally { process.noAsar = before; }
+  }
+
+  uninstallInner(a, id, removeData) {
     if (removeData) fs.rmSync(a.dir, { recursive: true, force: true });
     else {
       for (const e of fs.readdirSync(a.dir)) {
@@ -284,6 +370,23 @@ class Apps {
   }
 }
 
+// Identifies the Electron runtime in an app folder by the sizes of files every Electron build has.
+// If a new release has the same runtime, only the app's own files (app.asar, a few hundred KB) need downloading.
+const RUNTIME_FILES = ['resources.pak', 'icudtl.dat', 'v8_context_snapshot.bin', 'libffmpeg.so'];
+function runtimeId(dir) {
+  const parts = [];
+  for (const f of RUNTIME_FILES) {
+    let st; try { st = fs.statSync(path.join(dir, f)); } catch { return null; }
+    parts.push(`${f}:${st.size}`);
+  }
+  return parts.join(' ');
+}
+
+function copyTree(src, dest) {
+  // cp -a keeps permissions and symlinks, and isn't fooled by Electron treating .asar files as folders.
+  return waitExit(spawn('cp', ['-a', `${src}/.`, dest], { stdio: ['ignore', 'ignore', 'pipe'] }), 'Copying');
+}
+
 function stripRuntime(m) { const { repo, ...rest } = m; return rest; }
 
 function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } }
@@ -302,8 +405,16 @@ async function extractInto(file, dest, manifest) {
   fs.mkdirSync(tmp, { recursive: true });
   try {
     if (lower.endsWith('.zip')) {
-      // bsdtar (libarchive) reads zip files and ships with Arch/Garuda; GNU tar does not.
-      await waitExit(spawn('bsdtar', ['-xf', file, '-C', tmp], { stdio: ['ignore', 'ignore', 'pipe'] }), 'Unzipping');
+      // bsdtar (libarchive) ships with Arch/Garuda; unzip or Python are fallbacks. GNU tar can't read zips.
+      const tries = [['bsdtar', ['-xf', file, '-C', tmp]], ['unzip', ['-q', '-o', file, '-d', tmp]], ['python3', ['-m', 'zipfile', '-e', file, tmp]]];
+      let done = false; let lastErr = null;
+      for (const [cmd, args] of tries) {
+        try { await waitExit(spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] }), 'Unzipping'); done = true; break; }
+        catch (e) { lastErr = e; if (e.code !== 'ENOENT') throw e; }
+      }
+      if (!done) throw lastErr || new Error('No tool to open .zip files');
+      // Python's zipfile drops the "executable" bit; put it back on the command the app runs.
+      if (manifest && manifest.run) { const exe = manifest.run.match(/^\.\/(\S+)/); if (exe) { try { fs.chmodSync(path.join(tmp, exe[1]), 0o755); } catch { /* inside a subfolder */ } } }
     } else {
       await waitExit(runTar(['-xzf', file, '-C', tmp]), 'Unpacking');
     }
@@ -351,4 +462,4 @@ function writeDesktopEntry(a, cacheDir) {
 
 function shellQuote(s) { return `'${String(s).replace(/'/g, `'\\''`)}'`; }
 
-module.exports = { Apps, normalizeManifest, cmpVersion, pickAsset, extractInto, expandHome, MANIFEST, TOPIC };
+module.exports = { runtimeId, Apps, normalizeManifest, cmpVersion, pickAsset, extractInto, expandHome, MANIFEST, TOPIC };

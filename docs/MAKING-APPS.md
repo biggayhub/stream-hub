@@ -1,90 +1,84 @@
-# Making an app that works with Stream Hub
+# Making apps that Stream Hub can install, update and remove
 
-Paste this whole document into ChatGPT (or any AI helper) when you ask it to build a stream tool, and say "make it work with Stream Hub". Following it means Stream Hub can install the tool, update it, add it to the app menu, and back up its settings and login.
+## Paste this to the AI first
 
-## The short version
+> I use **Stream Hub** to install, update and remove my stream tools. Build this app so it follows the Stream Hub rules below exactly. Give me the finished app as **one .zip file** I can download, containing a single folder with the app and a `streamhub.json` at its top. I must never need a terminal: no commands to run, no `pip install`, no `npm install`, no `sudo`. Everything the app needs has to be inside the zip, and it has to start from Stream Hub's Open button. Save all settings, logins and logs only in the `data` folder inside the app's folder. I'm on Garuda Linux (Arch-based) with KDE Plasma (Wayland). Use a polished, dark, Apple-like design. When you change the app later, raise the `version` in `streamhub.json` and give me a new zip.
 
-1. The app lives in **its own folder**, and everything it saves (settings, logins, tokens, logs, history) goes in a **`data` folder inside that folder**. Never save to `~/.config`, the home folder or anywhere else.
-2. The folder has a **`streamhub.json`** file at the top (see below).
-3. The code is in a **GitHub repo** on Mike's account, with the same `streamhub.json` at the root of the repo.
-4. Each version is published as a **GitHub release** with the Linux build attached as a `.tar.gz` (or `.zip` or `.AppImage`).
+Then paste the rest of this document under it.
 
-That's it. Stream Hub finds every repo on the account that has a `streamhub.json`.
+---
 
-## Where things go on Mike's PC
+## How Mike uses it (no terminal)
 
-```
-~/Desktop/projects/Stream/
-  Tools/
-    StreamHub/            Stream Hub itself
-    OneScreen/            one app = one folder
-      streamhub.json
-      onescreen           the program
-      data/               settings, login, logs: kept on updates and backed up
-    <YourApp>/
-      streamhub.json
-      ...
-      data/
-    downloads/            temporary downloads (Mike clears it out)
-  Stingers/  model/       stream assets (backed up by Stream Hub)
-```
+| To… | Mike does this in Stream Hub |
+|---|---|
+| **Install** | Apps → **Install from a file…** → picks the .zip. The app appears in the list and in the app menu. |
+| **Update** | Same button with the newer .zip. Stream Hub swaps in the new files and keeps the `data` folder (settings, logins). If the app lives on GitHub, an **Update** button appears by itself. |
+| **Remove** | Apps → **⋯** next to the app → **Uninstall…**. Its settings are kept unless he ticks "Also delete its settings and login". |
+| **Open** | The **Open** button, or the app menu. |
+| **Back up** | Automatic: Stream Hub backs up every app's `data` folder (encrypted). |
 
-Mike runs **Garuda Linux (Arch-based), KDE Plasma on Wayland**, his shell is **fish**, and he is not comfortable in a terminal. Apps must start by double-clicking or from the app menu, with no terminal steps. Use a polished dark, Apple-like look.
+## Rules for the app
+
+1. **One folder, one zip.** The zip holds one folder (any name). Inside it, at the top: `streamhub.json`, the app's files, and nothing that has to be installed separately.
+2. **No terminal, no installs.** Don't ask Mike to run commands. Don't depend on packages that aren't on a normal Garuda KDE system.
+   - Good choices: a **single HTML page** (opened in the browser or used as an OBS browser source), a **Python 3 script using only the standard library** (`tkinter`, `http.server`, `json`, `urllib`…), a **prebuilt AppImage**, or a **packaged Electron app** (built by the GitHub workflow below, not on Mike's PC).
+   - If Python needs extra packages, bundle them in the zip (e.g. a `vendor/` folder added to `sys.path`), never `pip install`.
+3. **Save everything in `data/`.** Settings, logins, tokens, history and logs go in the `data` folder inside the app's own folder, found from where the app is, not the current folder or `~`:
+   - Python: `DATA = Path(__file__).resolve().parent / "data"; DATA.mkdir(exist_ok=True)`
+   - Node / Electron (packaged): `path.join(path.dirname(process.execPath), 'data')`, and in Electron call `app.setPath('userData', thatFolder)` before the app is ready.
+   - HTML page: `localStorage`, plus an "Export settings" button that saves a file into `data/`.
+   Never write to `~/.config`, the home folder, or anywhere else. Anything outside `data/` is replaced on update and isn't backed up.
+4. **No secrets in the code.** Twitch Client IDs, tokens and passwords are typed into the app by Mike and saved in `data/`. Never put them in the zip, the code or a log.
+5. **Starts from the folder.** The `run` command in `streamhub.json` is run from inside the app's folder. If it's a script, make sure it is a plain command like `python3 main.py` (Stream Hub also marks `./something` as executable for you).
 
 ## streamhub.json
-
-Put this file at the root of the repo **and** at the top of the build (inside the `.tar.gz`). Only `name` and `run` (or `open`) are really needed.
 
 ```json
 {
   "id": "chat-wheel",
   "name": "Chat Wheel",
+  "version": "1.0.0",
   "description": "Spin a wheel of chatters on stream.",
   "folder": "ChatWheel",
-  "run": "./chat-wheel",
-  "icon": "assets/icon.png",
+  "run": "python3 main.py",
+  "icon": "icon.png",
   "data": ["data"]
 }
 ```
 
-| Field | What it means |
-|---|---|
-| `id` | Short lowercase name, letters, numbers and dashes. Must be unique. |
-| `name` | Name shown in Stream Hub and the app menu. |
-| `description` | One sentence shown under the name. |
-| `folder` | Folder name under `Stream/Tools/`. Defaults to the name. |
-| `run` | Command that starts the app, run from inside the app's folder, e.g. `./my-app`, `python3 main.py`, `./MyApp.AppImage`. |
-| `open` | Instead of `run`: a file or web address to open in the browser, e.g. `index.html` for an HTML tool or OBS browser-source page. |
-| `icon` | Path to a square PNG (512×512 is best) **in the repo**. Shown in Stream Hub and the app menu. |
-| `data` | Folders to keep when updating and to include in backups. Default `["data"]`. Paths starting with `~/` are outside the app folder (avoid these if you can). |
-| `setup` | Optional command run once after each install or update. It must finish by itself (don't start the app's window from it). |
-| `asset` | Optional pattern to pick which release file is the Linux build, if there are several. |
-| `desktopId` | Optional. If the app makes its own app-menu entry, its file name without `.desktop`, so it isn't listed twice. |
-| `menu` | Set to `false` to not add an app-menu entry. |
+| Field | Needed? | What it means |
+|---|---|---|
+| `name` | yes | Name in Stream Hub and the app menu. |
+| `run` **or** `open` | yes | `run`: command that starts the app, run inside its folder (`python3 main.py`, `./chat-wheel`, `./ChatWheel.AppImage`). `open`: a file or web address to open in the browser instead (`index.html`). |
+| `version` | yes | Like `1.0.0`. Raise it for every new zip so Stream Hub knows it's newer. |
+| `id` | recommended | Short lowercase name with dashes. **Keep it the same forever**: it's how Stream Hub knows a new zip updates the old app. |
+| `description` | recommended | One sentence. |
+| `folder` | optional | Folder name under `Stream/Tools/`. Defaults to the name. Keep it the same forever too. |
+| `icon` | optional | Square PNG (512×512) inside the app folder. |
+| `data` | optional | Folders to keep on update and back up. Default `["data"]`. |
+| `setup` | optional | A command run once after each install/update. It must finish by itself. |
+| `menu` | optional | `false` to skip the app-menu entry. |
 
-## Saving settings: the `data` folder
+## Where things end up
 
-Work out the data folder from where the program itself is, not from the current directory or the home folder:
+```
+~/Desktop/projects/Stream/Tools/
+  StreamHub/          Stream Hub
+  OneScreen/          each app in its own folder
+  ChatWheel/
+    streamhub.json
+    main.py
+    icon.png
+    data/             settings, logins, logs: kept on update, backed up, kept on uninstall
+```
 
-- **Node / Electron:** `path.join(path.dirname(process.execPath), 'data')` when packaged. For Electron, call `app.setPath('userData', thatFolder)` before the app is ready, and send caches elsewhere: `app.setPath('sessionData', path.join(app.getPath('cache'), '<AppName>'))`.
-- **Python:** `Path(sys.argv[0]).resolve().parent / "data"` (or `Path(__file__).resolve().parent / "data"`).
-- **HTML / browser source:** use `localStorage`, or have the user export settings to a file in `data/`.
+## Optional: automatic updates through GitHub
 
-Create the folder if it's missing. Stream Hub also creates it on install.
+For apps Mike wants to update with one click, the app can live in a GitHub repo on Mike's account (he can create it and upload files on github.com with **Add file → Upload files**, no terminal):
 
-Logins (Twitch tokens etc.) go in `data/` too. Stream Hub encrypts backups before uploading, so that's safe. Never write tokens into the code, the repo or logs.
-
-## Updates
-
-Stream Hub compares the installed version with the newest GitHub release and offers **Update**. On update it unpacks the new build into a fresh folder, moves the `data` folders across, and swaps the folders. So:
-
-- Release tags are versions: `v1.2.0` (the `v` is optional). Bump the version for every release.
-- The build is a `.tar.gz` (best), `.zip` or `.AppImage`, built for **Linux x64**. It may contain one top folder (e.g. `chat-wheel-1.2.0/`); Stream Hub unwraps it.
-- Don't rely on files the user changed inside the app folder outside `data/`: they are replaced on update.
-
-### Publishing releases automatically
-
-Add this GitHub Actions workflow as `.github/workflows/release.yml`. Whenever the version changes, it builds and publishes a release. Change the build step for your kind of app.
+- Put `streamhub.json` at the top of the repo. Stream Hub finds every repo of Mike's that has one.
+- Add this workflow as `.github/workflows/release.yml`. Whenever `version` in `streamhub.json` goes up, GitHub builds a release and Stream Hub shows **Update**.
 
 ```yaml
 name: Release
@@ -95,33 +89,33 @@ on:
 permissions:
   contents: write
 jobs:
-  linux:
+  release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - id: v
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          VERSION=$(jq -r .version streamhub.json)   # or read package.json / pyproject.toml
+          VERSION=$(jq -r .version streamhub.json)
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           gh release view "v$VERSION" >/dev/null 2>&1 && echo "skip=true" >> "$GITHUB_OUTPUT" || true
-      # --- build: replace with your app's build. It must produce a .tar.gz in dist/ ---
+      # Packs the repo (minus .git and .github) into a .tar.gz. Replace with a real build if the app needs one.
       - if: steps.v.outputs.skip != 'true'
         run: |
           mkdir -p dist/app
-          cp -r streamhub.json src assets dist/app/     # files the app needs
+          rsync -a --exclude .git --exclude .github --exclude dist ./ dist/app/
           tar -czf "dist/${{ github.event.repository.name }}-linux-x64.tar.gz" -C dist app
       - if: steps.v.outputs.skip != 'true'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh release create "${{ steps.v.outputs.tag }}" --target "$GITHUB_SHA" --notes "$(git log -1 --format=%B)" dist/*.tar.gz
 ```
 
-For apps with no build step (Python, HTML, scripts), keep a `"version"` in `streamhub.json` and the workflow above works as is. For Electron, use electron-builder's `tar.gz` Linux target and add `"extraFiles": [{"from": "streamhub.json", "to": "streamhub.json"}]` so the file sits next to the program.
+For Electron apps, build with electron-builder's Linux `tar.gz` target in the workflow and add `"extraFiles": [{"from": "streamhub.json", "to": "streamhub.json"}]` so the file sits next to the program.
 
-## Checklist for the AI
+## Checklist for the AI before handing over the zip
 
-- [ ] `streamhub.json` at the repo root and in the build, with `name`, `run` (or `open`), `icon`, `data`
-- [ ] Every setting, login and log is saved under the app's own `data/` folder
-- [ ] Starts without a terminal; no `sudo`; works on Arch/Garuda KDE Wayland
-- [ ] Release tag = version, Linux x64 `.tar.gz` attached (workflow above)
-- [ ] No secrets in the repo; Twitch Client IDs and tokens are entered in the app and saved in `data/`
+- [ ] One .zip, one folder inside, `streamhub.json` at the top of that folder with `name`, `version`, `id`, and `run` or `open`
+- [ ] Runs with nothing to install and no terminal on Garuda KDE
+- [ ] Every setting, login and log is saved in the app's own `data/` folder
+- [ ] No secrets in the files
+- [ ] `id` and `folder` unchanged from the previous version, `version` raised

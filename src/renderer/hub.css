@@ -157,3 +157,9 @@ details summary::-webkit-details-marker { display: none; }
 #toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 60; align-items: center; }
 .toast { background: rgba(58,58,60,0.97); padding: 9px 16px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); font-weight: 500; animation: pop 0.18s; max-width: 560px; }
 .toast.err { background: #5a1d1b; } .toast.ok { background: #1d4a2a; }
+
+.banner { display: flex; align-items: center; gap: 14px; background: linear-gradient(120deg, rgba(94,92,230,0.28), rgba(10,132,255,0.18)), var(--group); }
+.banner img { width: 44px; height: 44px; }
+.banner .grow { flex: 1; min-width: 0; }
+.add-row { display: flex; align-items: center; gap: 14px; }
+.add-row .grow { flex: 1; min-width: 0; }

@@ -6,7 +6,11 @@ Installs, updates and backs up Mike's stream tools, like a small Creative Cloud 
 - **Backups:** each app (except Hub itself, whose data holds the GitHub sign-in)'s `data/`, OBS settings (`~/.config/obs-studio`) and chosen asset folders (`Stream/Stingers`, `Stream/model`, …) are packed, encrypted on the PC with a recovery password (AES-256-GCM, key from scrypt N=2^17, r=8, p=1), and uploaded to the private `stream-backups` repo as release files. Unchanged items aren't uploaded again. Daily while Hub runs in the tray.
 - **Restore:** on a fresh PC, install Hub, sign in, pick a backup, type the recovery password. Missing apps are reinstalled and everything is put back; anything replaced is kept as `…before-restore-<date>`.
 
-## Install (one command, works in fish)
+## Install (no terminal)
+
+Download `stream-hub-linux-x64.tar.gz` and `Install-Stream-Hub.desktop` from the latest release into Downloads, then double-click the .desktop file. Or unpack the tar.gz in Dolphin, double-click `streamhub` and press **Install**.
+
+## Install from a terminal
 
 ```
 curl -fsSL https://raw.githubusercontent.com/biggayhub/stream-hub/main/install.sh | sh
