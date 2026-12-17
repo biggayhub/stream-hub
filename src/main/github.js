@@ -93,7 +93,10 @@ class GitHub {
     const r = await request(url, opts);
     if (r.status === 404) return null;
     if (r.status >= 400) {
-      const msg = (r.json && r.json.message) || r.text || `HTTP ${r.status}`;
+      let msg = (r.json && r.json.message) || r.text || `HTTP ${r.status}`;
+      // "Validation Failed" alone says nothing; add GitHub's details so the log shows the real reason.
+      const det = r.json && Array.isArray(r.json.errors) ? r.json.errors.map((e) => e.message || [e.field, e.code].filter(Boolean).join(' ')).filter(Boolean) : [];
+      if (det.length) msg += ` (${det.join('; ')})`;
       if (r.status === 401) throw new GitHubError('GitHub sign-in expired. Sign in again.', 401);
       throw new GitHubError(`GitHub: ${msg}`, r.status);
     }
@@ -133,6 +136,15 @@ class GitHub {
   }
 
   getRepo(full) { return this.api('GET', `/repos/${full}`); }
+
+  // A release can only be published in a repository with at least one commit. Adds a README if it has none.
+  async ensureFirstCommit(full) {
+    const r = await request(`${API}/repos/${full}/commits?per_page=1`, { headers: this.headers() });
+    if (r.status !== 409) return false; // 409 = "Git Repository is empty"
+    const content = Buffer.from('# Stream Hub backups\n\nEncrypted backups made by Stream Hub. Each backup is a release. Keep this repository private.\n').toString('base64');
+    await this.api('PUT', `/repos/${full}/contents/README.md`, { message: 'Add README', content });
+    return true;
+  }
 
   createPrivateRepo(name, description) {
     return this.api('POST', '/user/repos', { name, description, private: true, auto_init: true });

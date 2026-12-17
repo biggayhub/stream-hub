@@ -6,6 +6,7 @@ class FakeGitHub {
   constructor(dir) { this.dir = dir; this.releases = {}; this.files = {}; this.repos = {}; this.n = 1; }
   async listMyRepos() { return Object.keys(this.repos).map((full) => ({ full_name: full, name: full.split('/')[1], topics: [], pushed_at: 'x' })); }
   async getRepo(full) { return this.repos[full] || null; }
+  async ensureFirstCommit(full) { if (this.repos[full].empty) { this.repos[full].empty = false; this.firstCommits = (this.firstCommits || 0) + 1; return true; } return false; }
   async createPrivateRepo(name) { this.repos[`mike/${name}`] = { private: true }; this.releases[`mike/${name}`] = []; }
   async getFile(full, p) { return (this.files[full] || {})[p] || null; }
   async downloadFile() { return false; }
@@ -13,7 +14,11 @@ class FakeGitHub {
   async listReleases(full) { return JSON.parse(JSON.stringify(this.releases[full] || [])); }
   async createRelease(full, tag, name, body, draft) { const r = { id: this.n++, tag_name: tag, name, body, draft, assets: [], created_at: new Date().toISOString(), full }; (this.releases[full] ||= []).push(r); return r; }
   rel(release) { return Object.values(this.releases).flat().find((r) => r.id === release.id); }
-  async updateRelease(full, id, patch) { Object.assign(this.rel({ id }), patch); }
+  async updateRelease(full, id, patch) {
+    // Like GitHub: publishing needs a commit to tag.
+    if (patch.draft === false && this.repos[full] && this.repos[full].empty) { const e = new Error('GitHub: Validation Failed'); e.status = 422; throw e; }
+    Object.assign(this.rel({ id }), patch);
+  }
   async getRelease(full, id) { const r = this.rel({ id }); return r ? JSON.parse(JSON.stringify(r)) : null; }
   async deleteAsset(full, assetId) { for (const r of Object.values(this.releases).flat()) r.assets = r.assets.filter((a) => a.id !== assetId); }
   async deleteRelease(full, release) { this.releases[full] = this.releases[full].filter((r) => r.id !== release.id); }

@@ -160,9 +160,11 @@ class Backups {
     const r = await this.gh.getRepo(full);
     if (r) {
       if (!r.private) throw new Error(`${full} is public. Make it private on GitHub before backing up.`);
+      if (!r.size) await this.gh.ensureFirstCommit(full);
       return full;
     }
     await this.gh.createPrivateRepo(REPO_NAME, 'Encrypted Stream Hub backups (do not make public)');
+    await this.gh.ensureFirstCommit(full).catch((e) => this.log('Could not add a first commit:', e.message));
     return full;
   }
 

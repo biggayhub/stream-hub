@@ -125,3 +125,12 @@ test('pause keeps what is uploaded and waits; continue finishes it', async () =>
   assert.strictEqual(r.items, 2);
   assert.strictEqual(backups.readPending(), null);
 });
+
+test('an empty backup repo gets a first commit so the backup can be published', async () => {
+  const { gh, backups } = setup();
+  gh.repos['mike/stream-backups'] = { private: true, size: 0, empty: true };
+  gh.releases['mike/stream-backups'] = [];
+  const r = await backups.run();
+  assert.strictEqual(gh.firstCommits, 1);
+  assert.strictEqual(r.items, 2);
+});
