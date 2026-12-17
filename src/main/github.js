@@ -163,6 +163,10 @@ class GitHub {
     return this.api('POST', `/repos/${full}/releases`, { tag_name: tag, name, body, draft, make_latest: 'false' });
   }
 
+  getRelease(full, id) { return this.api('GET', `/repos/${full}/releases/${id}`); }
+
+  deleteAsset(full, assetId) { return this.api('DELETE', `/repos/${full}/releases/assets/${assetId}`); }
+
   updateRelease(full, id, patch) { return this.api('PATCH', `/repos/${full}/releases/${id}`, patch); }
 
   async deleteRelease(full, release) {
@@ -170,14 +174,14 @@ class GitHub {
     if (release.tag_name) await this.api('DELETE', `/repos/${full}/git/refs/tags/${encodeURIComponent(release.tag_name)}`).catch(() => {});
   }
 
-  async uploadAsset(release, name, filePath, { start = 0, end, contentType = 'application/octet-stream', onProgress } = {}) {
+  async uploadAsset(release, name, filePath, { start = 0, end, contentType = 'application/octet-stream', onProgress, idleTimeout = 120000 } = {}) {
     const size = fs.statSync(filePath).size;
     const last = end == null ? size - 1 : end;
     const base = release.upload_url.replace(/\{.*\}$/, '');
     const r = await request(`${base}?name=${encodeURIComponent(name)}`, {
-      method: 'POST', headers: this.headers({ 'Content-Type': contentType }), bodyFile: { path: filePath, start, end: last }, onProgress, timeout: 600000,
+      method: 'POST', headers: this.headers({ 'Content-Type': contentType }), bodyFile: { path: filePath, start, end: last }, onProgress, timeout: idleTimeout,
     });
-    if (r.status >= 300) throw new GitHubError(`Upload of ${name} failed: ${(r.json && r.json.message) || r.status}`, r.status);
+    if (r.status >= 300) throw new GitHubError(`Upload of ${name} failed: ${(r.json && r.json.message) || r.status}`, r.status === 422 ? 409 : r.status);
     return r.json;
   }
 
@@ -191,7 +195,7 @@ class GitHub {
   }
 
   async downloadAsset(asset, dest, onProgress) {
-    const r = await request(asset.url, { headers: this.headers({ Accept: 'application/octet-stream' }), toFile: dest, onProgress, timeout: 600000 });
+    const r = await request(asset.url, { headers: this.headers({ Accept: 'application/octet-stream' }), toFile: dest, onProgress, timeout: 120000 });
     if (r.status >= 300) throw new GitHubError(`Download of ${asset.name} failed (HTTP ${r.status})`, r.status);
     return dest;
   }

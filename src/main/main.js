@@ -122,6 +122,7 @@ function state() {
     obsRunning: obsRunning(),
     keyring: keyringInfo(),
     selfInstall: selfInstallInfo(),
+    pendingBackup: backups.pendingInfo(),
   };
 }
 function pushState() { send('state', state()); }
@@ -217,19 +218,30 @@ async function updateAll(auto = false) {
 
 // ---------- backups ----------
 async function runBackup(source) {
-  if (busy) { if (source === 'tray') notify('Stream Hub is busy', busy.text || ''); return null; }
+  if (busy) { if (source !== 'auto') notify('Stream Hub is busy', busy.text || ''); return null; }
   if (!store.getSecrets().githubToken) { if (source !== 'auto') showWindow(); throw new Error('Sign in to GitHub first'); }
-  setBusy({ kind: 'backup', text: 'Starting backup', pct: 0 });
+  const resuming = !!backups.readPending();
+  setBusy({ kind: 'backup', text: resuming ? 'Continuing the paused backup' : 'Starting backup', pct: 0 });
+  if (source !== 'ui') notify(resuming ? 'Continuing your backup' : 'Backing up', 'Stream Hub is backing up in the background. Click the tray icon to see progress.');
+  let lastPct = -1;
   try {
-    const r = await backups.run((p) => setBusy({ kind: 'backup', text: p.text, pct: p.pct }));
-    log(`Backup ${r.tag} finished (${r.items} items)`);
-    if (source !== 'ui') notify('Backup finished', 'Your tools, OBS settings and assets are backed up.');
+    const r = await backups.run((p) => {
+      setBusy({ kind: 'backup', text: p.text, pct: p.pct });
+      const pct = Math.round((p.pct || 0) * 100);
+      if (tray && pct !== lastPct) { lastPct = pct; tray.setToolTip(`Stream Hub: ${p.text}`); }
+    });
+    log(`Backup ${r.tag} finished (${r.items} items, ${r.uploaded} bytes uploaded)`);
+    notify('Backup finished', 'Your tools, OBS settings and stream assets are backed up.');
     return r;
   } catch (e) {
     log('Backup failed:', e);
-    if (source !== 'ui') notify('Backup failed', e.message);
+    const paused = !!backups.readPending();
+    notify(paused ? 'Backup paused' : 'Backup failed', paused ? `${e.message}. What's uploaded is kept; it carries on next time.` : e.message);
     throw e;
-  } finally { setBusy(null); pushState(); }
+  } finally {
+    if (tray) tray.setToolTip('Stream Hub');
+    setBusy(null); pushState();
+  }
 }
 
 async function runRestore(tag, password, keys) {
@@ -250,9 +262,13 @@ function startTimers() {
     const s = store.get();
     const secrets = store.getSecrets();
     if (!secrets.githubToken) return;
-    if (s.backup.auto && secrets.recoveryPassword && !busy) {
+    if (secrets.recoveryPassword && !busy) {
       const last = s.backup.last ? Date.parse(s.backup.last) : 0;
-      if (Date.now() - last > 23 * 3600 * 1000) runBackup('auto').catch(() => {});
+      const pending = backups.readPending();
+      const lastTry = s.backup.lastResult ? Date.parse(s.backup.lastResult.at) : 0;
+      // A paused backup carries on by itself (every 30 min); otherwise back up once a day.
+      if (pending && Date.now() - lastTry > 25 * 60 * 1000) runBackup('auto').catch(() => {});
+      else if (!pending && s.backup.auto && Date.now() - last > 23 * 3600 * 1000) runBackup('auto').catch(() => {});
     }
   };
   setTimeout(tick, 2 * 60 * 1000);

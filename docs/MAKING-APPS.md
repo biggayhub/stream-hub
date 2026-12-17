@@ -29,8 +29,9 @@ Then paste the rest of this document under it.
    - Node / Electron (packaged): `path.join(path.dirname(process.execPath), 'data')`, and in Electron call `app.setPath('userData', thatFolder)` before the app is ready.
    - HTML page: `localStorage`, plus an "Export settings" button that saves a file into `data/`.
    Never write to `~/.config`, the home folder, or anywhere else. Anything outside `data/` is replaced on update and isn't backed up.
-4. **No secrets in the code.** Twitch Client IDs, tokens and passwords are typed into the app by Mike and saved in `data/`. Never put them in the zip, the code or a log.
-5. **Starts from the folder.** The `run` command in `streamhub.json` is run from inside the app's folder. If it's a script, make sure it is a plain command like `python3 main.py` (Stream Hub also marks `./something` as executable for you).
+4. **Keep backups small.** Backups upload over Mike's slow connection, so `data/` should hold only what can't be recreated: settings, logins, history. If the app embeds a browser engine (Electron/Chromium profiles), downloads models, or keeps caches, put those in their own subfolder of `data/` (e.g. `data/engine/`) and list it in `backupExclude`. Stream Hub already skips common caches (`Cache`, `GPUCache`, `Code Cache`, `Service Worker`, crash reports, `*.log`), but anything else large must be listed.
+5. **No secrets in the code.** Twitch Client IDs, tokens and passwords are typed into the app by Mike and saved in `data/`. Never put them in the zip, the code or a log.
+6. **Starts from the folder.** The `run` command in `streamhub.json` is run from inside the app's folder. If it's a script, make sure it is a plain command like `python3 main.py` (Stream Hub also marks `./something` as executable for you).
 
 ## Moving an app that's already installed
 
@@ -68,7 +69,8 @@ Some of Mike's apps were installed before Stream Hub, in places like `~/Download
   "folder": "ChatWheel",
   "run": "python3 main.py",
   "icon": "icon.png",
-  "data": ["data"]
+  "data": ["data"],
+  "backupExclude": ["engine", "browser"]
 }
 ```
 
@@ -82,6 +84,7 @@ Some of Mike's apps were installed before Stream Hub, in places like `~/Download
 | `folder` | optional | Folder name under `Stream/Tools/`. Defaults to the name. Keep it the same forever too. |
 | `icon` | optional | Square PNG (512×512) inside the app folder. |
 | `data` | optional | Folders to keep on update and back up. Default `["data"]`. |
+| `backupExclude` | recommended | Things inside `data` that should **not** be backed up because the app can recreate them: browser-engine profiles, caches, downloaded models, temp files. Names without `/` match anywhere (`"Cache"`, `"*.tmp"`); names with `/` are paths inside the data folder (`"engine"`, `"browser/Default"`). |
 | `setup` | optional | A command run once after each install/update. It must finish by itself. |
 | `menu` | optional | `false` to skip the app-menu entry. |
 
@@ -142,6 +145,7 @@ For Electron apps, build with electron-builder's Linux `tar.gz` target in the wo
 - [ ] One .zip, one folder inside, `streamhub.json` at the top of that folder with `name`, `version`, `id`, and `run` or `open`
 - [ ] Runs with nothing to install and no terminal on Garuda KDE
 - [ ] Every setting, login and log is saved in the app's own `data/` folder
+- [ ] Anything big the app can recreate (browser profile, caches, models) is listed in `backupExclude`
 - [ ] No secrets in the files
 - [ ] `id` and `folder` unchanged from the previous version, `version` raised
 - [ ] If it replaces an older install: one-time migration copies settings into `data/`, keeps a backup, then removes the old program, menu, autostart, shortcut and service files

@@ -23,13 +23,24 @@ class FakeGitHub {
   async createRelease(full, tag, name, body, draft) { const r = { id: this.n++, tag_name: tag, name, body, draft, assets: [], created_at: new Date().toISOString(), full }; (this.releases[full] ||= []).push(r); return r; }
   rel(release) { return Object.values(this.releases).flat().find((r) => r.id === release.id); }
   async updateRelease(full, id, patch) { Object.assign(this.rel({ id }), patch); }
+  async getRelease(full, id) { const r = this.rel({ id }); return r ? JSON.parse(JSON.stringify(r)) : null; }
+  async deleteAsset(full, assetId) { for (const r of Object.values(this.releases).flat()) r.assets = r.assets.filter((a) => a.id !== assetId); }
   async deleteRelease(full, release) { this.releases[full] = this.releases[full].filter((r) => r.id !== release.id); }
   addAssetFile(release, name, src, start = 0, end) {
     const buf = fs.readFileSync(src).subarray(start, end == null ? undefined : end + 1);
     const p = path.join(this.dir, `${this.n++}-${name}`); fs.writeFileSync(p, buf);
-    this.rel(release).assets.push({ name, size: buf.length, url: p });
+    this.rel(release).assets.push({ id: this.n++, name, size: buf.length, url: p, state: 'uploaded' });
   }
-  async uploadAsset(release, name, file, { start = 0, end } = {}) { this.addAssetFile(release, name, file, start, end); }
+  async uploadAsset(release, name, file, { start = 0, end } = {}) {
+    this.uploads = (this.uploads || 0) + 1;
+    if (this.failFrom && this.uploads >= this.failFrom) { const e = new Error('Network timed out'); throw e; }
+    if (this.flakyEvery && this.uploads % this.flakyEvery === 0) {
+      // Leave a half-uploaded piece behind, like a dropped connection does.
+      this.rel(release).assets.push({ id: this.n++, name, size: 1, url: '/dev/null', state: 'starter' });
+      throw new Error('socket hang up');
+    }
+    this.addAssetFile(release, name, file, start, end);
+  }
   async uploadText(release, name, text) { const p = path.join(this.dir, `${this.n++}-${name}`); fs.writeFileSync(p, text); this.rel(release).assets.push({ name, size: text.length, url: p }); }
   async downloadAsset(asset, dest) { fs.copyFileSync(asset.url, dest); return dest; }
   async assetText(asset) { return fs.readFileSync(asset.url, 'utf8'); }
@@ -63,6 +74,8 @@ test('install, back up, wipe, restore', async () => {
   const log = () => {};
   const apps = new Apps({ gh, toolsDir: () => tools, cacheDir: () => cache, log, extraRepos: () => [] });
   const backups = new Backups({ gh, apps, store, cacheDir: () => cache, log, version: 'test', ctx: () => ({ streamRoot: stream, toolsDir: tools }) });
+  backups.retryDelays = [1, 1];
+  backups.piece = 4096; // tiny pieces so the test exercises many uploads
 
   await apps.refreshRemote();
   let list = apps.list();
@@ -72,6 +85,9 @@ test('install, back up, wipe, restore', async () => {
   assert.ok(fs.existsSync(path.join(tools, 'OneScreen', 'onescreen')));
   assert.ok(fs.existsSync(path.join(tools, 'OneScreen', 'data')));
   fs.writeFileSync(path.join(tools, 'OneScreen', 'data', 'auth.bin'), 'TWITCH-TOKEN');
+  fs.mkdirSync(path.join(tools, 'OneScreen', 'data', 'browser', 'Default', 'Cache'), { recursive: true });
+  fs.writeFileSync(path.join(tools, 'OneScreen', 'data', 'browser', 'Default', 'Cache', 'blob'), Buffer.alloc(9000));
+  fs.writeFileSync(path.join(tools, 'OneScreen', 'data', 'onescreen.log'), 'log');
   list = apps.list();
   assert.strictEqual(list[0].installedVersion, '0.4.3');
   assert.strictEqual(list[0].updateAvailable, false);
@@ -93,12 +109,30 @@ test('install, back up, wipe, restore', async () => {
   fs.mkdirSync(path.join(HOME, '.config/obs-studio/basic/profiles/Untitled'), { recursive: true });
   fs.writeFileSync(path.join(HOME, '.config/obs-studio/basic/profiles/Untitled/service.json'), '{"settings":{"key":"live_123456789_STREAMKEYSECRET"}}');
   fs.mkdirSync(path.join(HOME, '.config/obs-studio/logs'));
+  fs.mkdirSync(path.join(HOME, '.config/obs-studio/plugin_config/obs-browser/Cache'), { recursive: true });
+  fs.writeFileSync(path.join(HOME, '.config/obs-studio/plugin_config/obs-browser/Cache/big'), Buffer.alloc(9000));
+  fs.writeFileSync(path.join(HOME, '.config/obs-studio/basic/scenes/Main.json.bak'), 'old');
   fs.writeFileSync(path.join(HOME, '.config/obs-studio/logs/x.txt'), 'log');
   fs.mkdirSync(path.join(stream, 'Stingers'), { recursive: true });
   fs.writeFileSync(path.join(stream, 'Stingers', 'wipe.webm'), Buffer.alloc(5000, 7));
+  fs.writeFileSync(path.join(stream, 'Stingers', 'big-intro.webm'), require('crypto').randomBytes(6 * 1024 * 1024));
 
+  // First attempt: the connection dies after a few pieces and stays dead -> paused, not lost.
+  gh.failFrom = 5;
+  await assert.rejects(backups.run(), /timed out/);
+  assert.ok(backups.readPending(), 'paused backup kept');
+  const info = backups.pendingInfo();
+  assert.ok(info.done > 0 && info.done < info.total);
+  assert.strictEqual(store.get().backup.lastResult.paused, true);
+  // Connection back but flaky: every 3rd upload drops. Retries + resume finish the job without redoing pieces.
+  gh.failFrom = 0; gh.flakyEvery = 3;
+  const before = gh.uploads;
   const r1 = await backups.run();
-  assert.strictEqual(r1.items, 3);
+  gh.flakyEvery = 0;
+  assert.ok(!backups.readPending());
+  assert.strictEqual(store.get().backup.lastResult.ok, true);
+  assert.ok(gh.uploads - before < 2 * Math.ceil(r1.uploaded / 4096), 'did not start over');
+  assert.strictEqual(r1.items, 4); // OneScreen data, OBS, Stingers big file, Stingers small files
   const all = await backups.list();
   assert.strictEqual(all.length, 1);
   // No plaintext token in anything uploaded.
@@ -115,13 +149,18 @@ test('install, back up, wipe, restore', async () => {
   await backups.run();
   const m2 = await backups.details((await backups.list())[0].tag);
   const obsItem = m2.items.find((i) => i.key === 'obs');
-  const stingItem = m2.items.find((i) => i.kind === 'folder');
+  const stingItem = m2.items.find((i) => i.kind === 'folder' && i.entries === 1);
+  assert.strictEqual(stingItem.tag, (await backups.list())[1].tag, 'unchanged big file reused');
   assert.notStrictEqual(obsItem.tag, stingItem.tag);
   // Third and fourth backups: prune to 2, but keep the release the Stingers item still points at.
   await new Promise((r) => setTimeout(r, 1100)); await backups.run();
   await new Promise((r) => setTimeout(r, 1100)); await backups.run();
   assert.strictEqual((await backups.list()).length, 4); // 2 kept + 2 older ones that still hold unchanged items
   assert.ok(gh.releases['mike/stream-backups'].some((r) => r.tag_name === stingItem.tag));
+
+  store.set({ backup: { skip: ['obs'] } });
+  assert.ok(backups.plan().find((i) => i.key === 'obs').skipped);
+  store.set({ backup: { skip: [] } });
 
   // Disaster: wipe the whole PC.
   fs.rmSync(stream, { recursive: true, force: true });
@@ -136,8 +175,13 @@ test('install, back up, wipe, restore', async () => {
   assert.ok(fs.existsSync(path.join(tools, 'OneScreen', 'onescreen')));
   assert.strictEqual(fs.readFileSync(path.join(HOME, '.config/obs-studio/basic/scenes/Main.json'), 'utf8'), '{"scene":"main2"}');
   assert.ok(!fs.existsSync(path.join(HOME, '.config/obs-studio/logs')));
+  assert.ok(!fs.existsSync(path.join(HOME, '.config/obs-studio/plugin_config/obs-browser')), 'browser cache left out');
+  assert.ok(!fs.existsSync(path.join(HOME, '.config/obs-studio/basic/scenes/Main.json.bak')));
+  assert.ok(!fs.existsSync(path.join(tools, 'OneScreen', 'data', 'browser', 'Default', 'Cache')), 'app cache left out');
+  assert.ok(!fs.existsSync(path.join(tools, 'OneScreen', 'data', 'onescreen.log')));
   assert.ok(fs.readFileSync(path.join(HOME, '.config/obs-studio/basic/profiles/Untitled/service.json'), 'utf8').includes('STREAMKEYSECRET'));
   assert.strictEqual(fs.statSync(path.join(stream, 'Stingers', 'wipe.webm')).size, 5000);
+  assert.strictEqual(fs.statSync(path.join(stream, 'Stingers', 'big-intro.webm')).size, 6 * 1024 * 1024);
   // Restoring over something that exists keeps the old copy.
   const again = await backups.restore(latest, 'hunter2hunter2', ['obs']);
   assert.ok(/before-restore/.test(again[0].note));

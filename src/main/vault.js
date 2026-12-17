@@ -60,12 +60,16 @@ function counter(onBytes) {
 
 // Packs `srcPath` (a folder) into an encrypted file at `outFile`.
 // excludes: tar --exclude patterns (relative names like "logs").
-async function packEncrypted(srcPath, outFile, password, { excludes = [], onBytes } = {}) {
+// With `entries`, packs just those names from inside srcPath, without the folder itself.
+async function packEncrypted(srcPath, outFile, password, { excludes = [], onBytes, entries } = {}) {
   const parent = path.dirname(srcPath);
   const name = path.basename(srcPath);
   const args = ['-czf', '-', '--warning=no-file-changed', '--warning=no-file-removed'];
-  for (const e of excludes) args.push(`--exclude=${name}/${e}`);
-  args.push('-C', parent, name);
+  // Patterns without "/" match a name at any depth; with "/" they're paths from the top of srcPath.
+  const top = entries ? '.' : name;
+  for (const e of excludes) args.push(e.includes('/') ? `--exclude=${top}/${e}` : `--exclude=${e}`);
+  if (entries) args.push('-C', srcPath, '--', ...entries.map((x) => `./${x}`));
+  else args.push('-C', parent, name);
   const tar = runTar(args);
   const tarDone = waitExit(tar, 'Packing');
 
@@ -161,4 +165,17 @@ async function unpack(tarGz, destParent) {
   return [...tops][0];
 }
 
-module.exports = { packEncrypted, decryptParts, unpack, makeKeyCheck, verifyKeyCheck, deriveKey, waitExit, runTar };
+// Unpacks a plain .tar.gz straight into `dir` (for archives made with `entries`).
+async function unpackInto(tarGz, dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const list = runTar(['-tzf', tarGz]);
+  let names = '';
+  list.stdout.on('data', (d) => { names += d.toString(); });
+  await waitExit(list, 'Reading backup');
+  for (const n of names.split('\n')) {
+    if (n.startsWith('/') || n.split('/').includes('..')) throw new Error('Backup contains an unsafe path');
+  }
+  await waitExit(runTar(['-xzf', tarGz, '-C', dir]), 'Unpacking');
+}
+
+module.exports = { unpackInto, packEncrypted, decryptParts, unpack, makeKeyCheck, verifyKeyCheck, deriveKey, waitExit, runTar };

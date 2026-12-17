@@ -163,3 +163,4 @@ details summary::-webkit-details-marker { display: none; }
 .banner .grow { flex: 1; min-width: 0; }
 .add-row { display: flex; align-items: center; gap: 14px; }
 .add-row .grow { flex: 1; min-width: 0; }
+.plan-total { display: flex; justify-content: space-between; padding: 10px 2px 4px; border-top: 0.5px solid var(--sep); margin-top: 2px; font-weight: 500; }

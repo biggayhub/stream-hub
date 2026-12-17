@@ -166,6 +166,7 @@ function renderBusy() {
   chip.classList.toggle('hidden', !busy);
   if (busy) $('#busy-text').textContent = `${busy.text || 'Working'}${busy.pct ? ` · ${Math.round(busy.pct * 100)}%` : ''}`;
   $('#backup-now').disabled = !!busy || !S || !S.github.user || !S.hasPassword;
+  if (S) $('#backup-now').lastChild.textContent = S.pendingBackup ? 'Continue backup' : 'Back up now';
   $('#refresh').disabled = !!busy;
   if (busy && busy.kind === 'install') renderApps();
   renderBackupStatus();
@@ -183,9 +184,25 @@ function renderBackupStatus() {
   }
   if (!S.github.user) { el.innerHTML = `<div class="status-dot warn">${icon('alert')}</div><div class="grow"><b>Sign in to GitHub to back up</b><div class="muted small">Backups go to a private repo on your account.</div></div><button class="btn primary" data-action="login">Sign in</button>`; return; }
   if (!S.hasPassword) { el.innerHTML = `<div class="status-dot warn">${icon('lock')}</div><div class="grow"><b>Set a recovery password to start backing up</b><div class="muted small">Below. If you're restoring, pick a backup at the bottom instead.</div></div>`; return; }
+  const res = S.settings.backup.lastResult;
+  const pend = S.pendingBackup;
+  if (pend) {
+    const pct = pend.total ? Math.round((pend.done / pend.total) * 100) : 0;
+    el.innerHTML = `<div class="status-dot warn">${icon('alert')}</div><div class="grow"><b>Backup paused at ${pct}% (${fmtBytes(pend.done)} of ${fmtBytes(pend.total)} uploaded)</b>
+      <div class="muted small">${esc(pend.reason || 'It was interrupted.')} What's uploaded is kept. It carries on by itself within 30 minutes, or now:</div>
+      <div class="bar"><div style="width:${pct}%"></div></div></div><button class="btn primary" id="resume-backup">Continue</button>`;
+    $('#resume-backup').onclick = () => $('#backup-now').click();
+    return;
+  }
+  if (res && !res.ok) {
+    el.innerHTML = `<div class="status-dot warn" style="color:var(--red);background:rgba(255,69,58,0.16)">${icon('alert')}</div><div class="grow"><b>Last backup failed ${esc(fmtWhen(res.at))}</b>
+      <div class="muted small">${esc(res.error || '')}</div></div><button class="btn primary" id="retry-backup">Try again</button>`;
+    $('#retry-backup').onclick = () => $('#backup-now').click();
+    return;
+  }
   const ok = last && Date.now() - Date.parse(last) < 3 * 86400000;
   el.innerHTML = `<div class="status-dot ${ok ? 'ok' : 'warn'}">${icon(ok ? 'check' : 'alert')}</div><div class="grow"><b>${last ? `Last backup ${esc(fmtWhen(last))}` : 'No backup yet'}</b>
-    <div class="muted small">${S.settings.backup.auto ? 'Backs up once a day while Stream Hub is running (it sits in the tray).' : 'Automatic backups are off.'} Saved to ${esc(S.github.user)}/stream-backups (private).</div></div>`;
+    <div class="muted small">${res && res.ok && res.uploaded != null ? `${fmtBytes(res.uploaded)} uploaded (unchanged files are skipped). ` : ''}${S.settings.backup.auto ? 'Backs up once a day while Stream Hub is running (it sits in the tray).' : 'Automatic backups are off.'} Saved to ${esc(S.github.user)}/stream-backups (private).</div></div>`;
 }
 
 let plan = [];
@@ -193,14 +210,26 @@ async function loadBackups() {
   if (!S || !S.github.user) { $('#plan').innerHTML = ''; $('#backup-list').innerHTML = '<div class="muted small">Sign in to see your backups.</div>'; }
   plan = (await safe('backupPlan')) || [];
   const kindIcon = { app: 'box', obs: 'monitor', folder: 'film' };
-  $('#plan').innerHTML = plan.length ? plan.map((it) => `<div class="item ${it.exists ? '' : 'missing'}">
+  const on = plan.filter((it) => it.exists && !it.skipped);
+  const totalBytes = on.reduce((t, it) => t + (it.bytes || 0), 0);
+  $('#plan').innerHTML = (plan.length ? plan.map((it) => `<div class="item ${it.exists && !it.skipped ? '' : 'missing'}">
       <div class="ic">${icon(kindIcon[it.kind] || 'folder')}</div>
-      <div><div class="t">${esc(it.label)}</div><div class="s">${it.exists ? `${fmtBytes(it.bytes)} · ${it.files} files` : 'Not found on this PC (skipped)'} · <span class="mono">${esc(it.restoreTo)}</span></div></div>
-      ${it.kind === 'folder' ? `<button class="icon-btn" data-rmfolder="${esc(it.label)}" title="Stop backing up">${icon('close')}</button>` : '<span></span>'}
-    </div>`).join('') : '<div class="muted small">Nothing to back up yet. Install a tool or add a folder.</div>';
-  $$('[data-rmfolder]').forEach((b) => b.onclick = async () => {
-    const folders = S.settings.backup.folders.filter((f) => f.split('/').pop() !== b.dataset.rmfolder);
+      <div><div class="t">${esc(it.label)}</div><div class="s">${!it.exists ? 'Not found on this PC (skipped)' : it.skipped ? 'Not backed up (switched off)' : `${fmtBytes(it.bytes)} · ${it.files} files`} · <span class="mono">${esc(it.restoreTo)}</span></div></div>
+      <div class="row">
+        <label class="toggle" title="Back this up"><input type="checkbox" data-skip="${esc(it.key)}" ${it.skipped ? '' : 'checked'}><span></span></label>
+        ${it.kind === 'folder' ? `<button class="icon-btn" data-unlist="${esc(it.folder || it.label)}" title="Remove from the list">${icon('close')}</button>` : ''}
+      </div>
+    </div>`).join('') : '<div class="muted small">Nothing to back up yet. Install a tool or add a folder.</div>')
+    + (plan.length ? `<div class="plan-total"><span>Total to back up</span><b>${fmtBytes(totalBytes)}</b></div><div class="muted small">Browser caches, crash reports and logs are left out automatically. Only things that changed since the last backup are uploaded again.</div>` : '');
+  $$('[data-unlist]').forEach((b) => b.onclick = async () => {
+    const folders = S.settings.backup.folders.filter((f) => f !== b.dataset.unlist);
     await safe('setSettings', { backup: { folders } });
+    loadBackups();
+  });
+  $$('[data-skip]').forEach((c) => c.onchange = async () => {
+    const skip = new Set(S.settings.backup.skip || []);
+    if (c.checked) skip.delete(c.dataset.skip); else skip.add(c.dataset.skip);
+    await safe('setSettings', { backup: { skip: [...skip] } });
     loadBackups();
   });
   if (!S || !S.github.user) return;
@@ -217,7 +246,7 @@ async function loadBackups() {
 
 $('#backup-now').onclick = async () => {
   const r = await safe('backupRun');
-  if (r) { toast('Backup finished', 'ok'); loadBackups(); }
+  if (r) { toast(`Backup finished · ${fmtBytes(r.uploaded)} uploaded`, 'ok'); loadBackups(); }
 };
 $('#pw-save').onclick = async () => {
   const a = $('#pw1').value; const b = $('#pw2').value;
@@ -235,7 +264,15 @@ async function openRestore(tag) {
   if (!m) return;
   $('#restore-title').textContent = `Restore backup from ${new Date(m.created).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
   $('#restore-sub').textContent = `Made on ${m.host}. Untick anything you don't want back. Missing apps are installed first.`;
-  $('#restore-items').innerHTML = m.items.map((it) => `<label class="item"><input type="checkbox" value="${esc(it.key)}" checked>
+  // Big folders are stored in several pieces; show each folder once.
+  const rows = [];
+  for (const it of m.items) {
+    const key = it.group || it.key;
+    const row = rows.find((r) => r.key === key);
+    if (row) { row.bytes += it.bytes || 0; continue; }
+    rows.push({ key, label: it.label, bytes: it.bytes || 0, restoreTo: it.restoreTo });
+  }
+  $('#restore-items').innerHTML = rows.map((it) => `<label class="item"><input type="checkbox" value="${esc(it.key)}" checked>
     <div><div class="t">${esc(it.label)}</div><div class="s">${fmtBytes(it.bytes)} · goes to <span class="mono">${esc(it.restoreTo)}</span></div></div><span></span></label>`).join('');
   $('#obs-warn').classList.toggle('hidden', !(S.obsRunning && m.items.some((i) => i.kind === 'obs')));
   $('#restore-pw').value = '';

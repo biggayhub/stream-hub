@@ -10,6 +10,7 @@ const DEFAULTS = {
   backup: {
     obs: true,               // ~/.config/obs-studio
     folders: ['Stingers', 'model'], // relative to the stream folder, or absolute / ~ paths
+    skip: [],                // items switched off on the Backups page
     auto: true,              // daily backup while Hub is running
     keep: 7,                 // how many backups to keep online
     last: null,              // ISO time of the last good backup
@@ -41,6 +42,7 @@ class Store {
     // Arrays are replaced, not merged.
     for (const [k, v] of Object.entries(patch || {})) if (Array.isArray(v)) this.data[k] = v;
     if (patch && patch.backup && Array.isArray(patch.backup.folders)) this.data.backup.folders = patch.backup.folders;
+    if (patch && patch.backup && Array.isArray(patch.backup.skip)) this.data.backup.skip = patch.backup.skip;
     this.save();
     return this.data;
   }
