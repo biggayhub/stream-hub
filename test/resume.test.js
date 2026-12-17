@@ -91,3 +91,18 @@ test('cancel a paused backup', async () => {
   assert.strictEqual(backups.readPending(), null);
   assert.deepStrictEqual(gh.releases['mike/stream-backups'], []);
 });
+
+test('a backup.json left from an earlier try does not block finishing', async () => {
+  const { gh, backups } = setup();
+  gh.failFrom = 12;
+  await assert.rejects(backups.run());
+  const p = backups.readPending();
+  const draft = gh.releases['mike/stream-backups'].find((r) => r.id === p.releaseId);
+  await gh.uploadText(draft, 'backup.json', '{"old":true}');
+  gh.failFrom = 0;
+  await backups.run();
+  const rel = gh.releases['mike/stream-backups'].find((r) => !r.draft);
+  const copies = rel.assets.filter((a) => a.name === 'backup.json');
+  assert.strictEqual(copies.length, 1);
+  assert.ok(!fs.readFileSync(copies[0].url, 'utf8').includes('"old"'));
+});

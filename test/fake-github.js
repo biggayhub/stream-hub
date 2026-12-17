@@ -37,7 +37,7 @@ class FakeGitHub {
     }
     this.addAssetFile(release, name, file, start, end);
   }
-  async uploadText(release, name, text) { const p = path.join(this.dir, `${this.n++}-${name}`); fs.writeFileSync(p, text); this.rel(release).assets.push({ name, size: text.length, url: p }); }
+  async uploadText(release, name, text) { if (this.rel(release).assets.some((a) => a.name === name)) { const e = new Error('Validation Failed'); e.status = 422; throw e; } const p = path.join(this.dir, `${this.n++}-${name}`); fs.writeFileSync(p, text); this.rel(release).assets.push({ id: this.n++, name, size: text.length, url: p, state: 'uploaded' }); }
   async downloadAsset(asset, dest) { fs.copyFileSync(asset.url, dest); return dest; }
   async assetText(asset) { return fs.readFileSync(asset.url, 'utf8'); }
 }

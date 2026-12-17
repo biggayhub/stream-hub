@@ -486,7 +486,13 @@ class Backups {
         })),
       };
       onProgress({ text: 'Finishing', pct: 1 });
-      await this.withRetry(() => this.gh.uploadText(release, 'backup.json', JSON.stringify(manifest, null, 2)));
+      // A copy from an earlier try (or one whose reply got lost) may already be there; GitHub refuses
+      // a second asset with the same name, so replace it.
+      await this.withRetry(async () => {
+        const rel = await this.gh.getRelease(full, release.id);
+        for (const a of (rel ? rel.assets : []).filter((x) => x.name === 'backup.json')) await this.gh.deleteAsset(full, a.id);
+        await this.gh.uploadText(release, 'backup.json', JSON.stringify(manifest, null, 2));
+      });
       await this.withRetry(() => this.gh.updateRelease(full, release.id, { draft: false, make_latest: 'false' }));
       this.clearPending();
       this.store.set({ backup: { last: new Date().toISOString(), lastResult: { ok: true, at: new Date().toISOString(), uploaded: total, items: manifest.items.length, error: null, paused: false } } });
