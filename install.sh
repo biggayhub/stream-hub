@@ -13,7 +13,14 @@ URL="https://github.com/biggayhub/stream-hub/releases/latest/download/stream-hub
 
 echo "Installing Stream Hub into $DEST"
 mkdir -p "$DL"
-if [ -n "${STREAMHUB_TARBALL:-}" ]; then cp "$STREAMHUB_TARBALL" "$DL/stream-hub.tar.gz"; else curl -fL --progress-bar -o "$DL/stream-hub.tar.gz" "$URL"; fi
+if [ -n "${STREAMHUB_TARBALL:-}" ]; then
+  cp "$STREAMHUB_TARBALL" "$DL/stream-hub.tar.gz"
+else
+  echo "Downloading about 105 MB. If it stops, run the same command again and it carries on where it left off."
+  # -C - resumes a part-downloaded file; retries ride out dropped connections.
+  curl -fL --progress-bar --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 20 -C - -o "$DL/stream-hub.tar.gz.part" "$URL"
+  mv "$DL/stream-hub.tar.gz.part" "$DL/stream-hub.tar.gz"
+fi
 
 NEW="$TOOLS/.StreamHub.new-$$"
 rm -rf "$NEW"
