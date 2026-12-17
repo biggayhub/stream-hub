@@ -1,7 +1,7 @@
 {
   "name": "stream-hub",
   "productName": "Stream Hub",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Installs, updates and backs up Mike's stream tools, OBS settings and stream assets.",
   "main": "src/main/main.js",
   "scripts": {

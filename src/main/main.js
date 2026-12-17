@@ -234,6 +234,7 @@ async function runBackup(source) {
     notify('Backup finished', 'Your tools, OBS settings and stream assets are backed up.');
     return r;
   } catch (e) {
+    if (e.cancelled) { log('Backup cancelled'); notify('Backup cancelled', 'Nothing was changed in your earlier backups.'); throw e; }
     log('Backup failed:', e);
     const paused = !!backups.readPending();
     notify(paused ? 'Backup paused' : 'Backup failed', paused ? `${e.message}. What's uploaded is kept; it carries on next time.` : e.message);
@@ -267,12 +268,12 @@ function startTimers() {
       const pending = backups.readPending();
       const lastTry = s.backup.lastResult ? Date.parse(s.backup.lastResult.at) : 0;
       // A paused backup carries on by itself (every 30 min); otherwise back up once a day.
-      if (pending && Date.now() - lastTry > 25 * 60 * 1000) runBackup('auto').catch(() => {});
+      if (pending && Date.now() - lastTry > 8 * 60 * 1000) runBackup('auto').catch(() => {});
       else if (!pending && s.backup.auto && Date.now() - last > 23 * 3600 * 1000) runBackup('auto').catch(() => {});
     }
   };
   setTimeout(tick, 2 * 60 * 1000);
-  setInterval(tick, 30 * 60 * 1000);
+  setInterval(tick, 10 * 60 * 1000);
   setInterval(() => refreshApps().then(() => { if (store.get().updates.auto) updateAll(true); }).catch(() => {}), 6 * 3600 * 1000);
 }
 
@@ -416,6 +417,7 @@ function wire() {
   h('backup:list', () => backups.list());
   h('backup:details', (tag) => backups.details(tag));
   h('backup:run', () => runBackup('ui'));
+  h('backup:cancel', async () => { const r = await backups.cancel(); pushState(); return r; });
   h('backup:restore', (tag, password, keys) => runRestore(tag, password, keys));
   h('backup:setPassword', async (pw) => {
     if (!pw || String(pw).length < 12) throw new Error('Use at least 12 characters. A short sentence you can remember works well.');

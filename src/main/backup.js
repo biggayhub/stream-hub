@@ -14,7 +14,7 @@ const vault = require('./vault');
 const { expandHome } = require('./apps');
 
 const REPO_NAME = 'stream-backups';
-const PIECE = 8 * 1024 * 1024; // small pieces so a slow or flaky connection only ever redoes a few MB
+const PIECE = 4 * 1024 * 1024; // small pieces so a slow or flaky connection only ever redoes a few MB
 const MAX_ASSETS = 950;          // GitHub allows about 1000 files per release
 const GROUP_MIN = 5 * 1024 * 1024; // files/subfolders bigger than this get their own archive
 const TAG_PREFIX = 'backup-';
@@ -101,6 +101,8 @@ function shortHash(s) { return crypto.createHash('sha256').update(String(s)).dig
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
+class Cancelled extends Error { constructor() { super('Backup cancelled'); this.cancelled = true; } }
+
 // Splits a folder's top-level entries into groups: each big file or subfolder alone, small ones together.
 function folderGroups(dir) {
   let names;
@@ -138,7 +140,11 @@ class Backups {
   constructor({ gh, apps, store, ctx, cacheDir, log, version }) {
     this.gh = gh; this.apps = apps; this.store = store; this.ctx = ctx; this.cacheDir = cacheDir; this.log = log; this.version = version;
     this.busy = false;
-    this.retryDelays = [5000, 15000, 30000, 60000, 120000];
+    // Keep trying for about half an hour before pausing; a slow connection often comes back.
+    this.retryDelays = [5000, 15000, 30000, 60000, 120000, 300000, 300000, 600000];
+    this.cancelled = false;
+    this.currentReq = null;
+    this.wake = null;
     this.piece = PIECE;
   }
 
@@ -239,9 +245,79 @@ class Backups {
   }
 
   // Uploads one piece, retrying with growing waits. Throws only after every retry failed.
+  // Sleeps, but wakes straight away if the backup is cancelled.
+  wait(ms) {
+    return new Promise((resolve) => {
+      const t = setTimeout(() => { this.wake = null; resolve(); }, ms);
+      this.wake = () => { clearTimeout(t); this.wake = null; resolve(); };
+    });
+  }
+  checkCancel() { if (this.cancelled) throw new Cancelled(); }
+
+  // Stops a running backup, or throws away a paused one. Nothing that's already finished is touched.
+  async cancel() {
+    if (this.busy) {
+      this.cancelled = true;
+      if (this.currentReq) this.currentReq.destroy(new Cancelled());
+      if (this.wake) this.wake();
+      return { running: true };
+    }
+    await this.discardPending();
+    return { running: false };
+  }
+  async discardPending() {
+    const p = this.readPending();
+    if (p) {
+      try {
+        const rel = await this.gh.getRelease(p.repo, p.releaseId);
+        if (rel && rel.draft) await this.gh.deleteRelease(p.repo, rel);
+      } catch (e) { this.log('Could not remove the unfinished backup:', e.message); }
+    }
+    this.clearPending();
+    this.store.set({ backup: { lastResult: { ok: false, at: new Date().toISOString(), error: 'Backup cancelled', paused: false, cancelled: true, uploaded: null, items: null } } });
+  }
+
+  // A paused backup was planned earlier. Bring it in line with what's set up now: items switched off
+  // or gone are dropped, items whose exclude rules changed are redone, new items are added.
+  async reconcile(pending, release, full) {
+    const now = new Map(this.plan().filter((i) => i.exists && !i.skipped).map((i) => [i.key, i]));
+    const work = path.join(this.cacheDir(), 'work');
+    const same = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
+    let rel = null;
+    const dropPieces = async (key) => {
+      rel = rel || await this.gh.getRelease(full, release.id);
+      for (const a of (rel ? rel.assets : []).filter((x) => x.name.startsWith(`${key}.shb.`))) await this.gh.deleteAsset(full, a.id).catch(() => {});
+      fs.rmSync(path.join(work, `${key}.shb`), { force: true });
+    };
+    const items = [];
+    let changed = false;
+    for (const it of pending.items) {
+      const p = now.get(it.key);
+      now.delete(it.key);
+      if (!p) { if (!it.reuse) await dropPieces(it.key); changed = true; this.log(`Paused backup: dropped ${it.label}`); continue; }
+      if (!same(p.excludes, it.excludes) || !same(p.entries, it.entryNames)) {
+        if (!it.reuse) await dropPieces(it.key);
+        const fp = fingerprint(p.src, p.excludes, p.entries);
+        Object.assign(it, { src: p.src, excludes: p.excludes, entryNames: p.entries || null, entries: p.entries ? p.entries.length : null,
+          fingerprint: fp.hash, bytes: fp.bytes, files: fp.files, reuse: null, size: 0, parts: [], uploaded: 0, done: false });
+        changed = true; this.log(`Paused backup: ${it.label} changed, redoing it`);
+      }
+      items.push(it);
+    }
+    for (const p of now.values()) {
+      const fp = fingerprint(p.src, p.excludes, p.entries);
+      items.push({ key: p.key, label: p.label, kind: p.kind, appId: p.appId || null, group: p.group || null, entries: p.entries ? p.entries.length : null,
+        restoreTo: p.restoreTo, src: p.src, excludes: p.excludes, entryNames: p.entries || null, fingerprint: fp.hash, bytes: fp.bytes, files: fp.files, reuse: null });
+      changed = true; this.log(`Paused backup: added ${p.label}`);
+    }
+    if (changed) { pending.items = items; this.savePending(pending); }
+    return changed;
+  }
+
   async uploadPiece(release, name, file, start, end, onSent) {
     let lastErr;
     for (let attempt = 0; attempt <= this.retryDelays.length; attempt++) {
+      this.checkCancel();
       try {
         // A piece cut off earlier may be left on GitHub half-uploaded; remove it first.
         const fresh = await this.gh.getRelease(release.full, release.id);
@@ -250,15 +326,19 @@ class Backups {
           if (stale.state === 'uploaded' && stale.size === end - start + 1) return;
           await this.gh.deleteAsset(release.full, stale.id);
         }
-        await this.gh.uploadAsset(release, name, file, { start, end, onProgress: onSent, idleTimeout: 120000 });
+        await this.gh.uploadAsset(release, name, file, { start, end, onProgress: onSent, idleTimeout: 120000, onRequest: (r) => { this.currentReq = r; } });
+        this.currentReq = null;
         return;
       } catch (e) {
+        this.currentReq = null;
+        this.checkCancel();
         lastErr = e;
         if (e.status === 401 || e.status === 403 || e.status === 404) throw e;
         if (attempt < this.retryDelays.length) {
           this.log(`Upload of ${name} failed (${e.message}); retrying in ${this.retryDelays[attempt] / 1000}s`);
           onSent(0, null, `Connection problem, trying again in ${Math.round(this.retryDelays[attempt] / 1000)} s`);
-          await sleep(this.retryDelays[attempt]);
+          await this.wait(this.retryDelays[attempt]);
+          this.checkCancel();
         }
       }
     }
@@ -271,6 +351,7 @@ class Backups {
     const password = this.store.getSecrets().recoveryPassword;
     if (!password) throw new Error('Set a recovery password first');
     this.busy = true;
+    this.cancelled = false;
     const work = path.join(this.cacheDir(), 'work');
     fs.mkdirSync(work, { recursive: true });
     let full;
@@ -289,7 +370,12 @@ class Backups {
       if (pending) {
         release = rels.find((r) => r.id === pending.releaseId && r.draft) || null;
         if (!release) { this.clearPending(); fs.mkdirSync(work, { recursive: true }); pending = null; }
-        else this.log(`Resuming paused backup ${pending.tag}`);
+        else {
+          this.log(`Resuming paused backup ${pending.tag}`);
+          onProgress({ text: 'Checking what changed', pct: 0 });
+          release.full = full;
+          await this.reconcile(pending, release, full);
+        }
       }
 
       if (!pending) {
@@ -333,7 +419,10 @@ class Backups {
       let k = 0;
       for (const it of todo) {
         k += 1;
+        this.checkCancel();
         const file = path.join(work, `${it.key}.shb`);
+        // Already fully uploaded in an earlier try: leave it alone (its local copy was deleted on purpose).
+        if (it.done || (it.size && pending.piece && it.parts && it.parts.length === Math.max(1, Math.ceil(it.size / pending.piece)))) { it.done = true; continue; }
         if (it.size && fs.existsSync(file) && fs.statSync(file).size === it.size) continue;
         // Re-encrypting gives different bytes, so pieces uploaded from an earlier attempt can't be kept.
         if (it.parts && it.parts.length) {
@@ -361,6 +450,7 @@ class Backups {
       const t0 = Date.now();
       let done = startedDone;
       for (const it of todo) {
+        if (it.done) continue;
         const file = path.join(work, `${it.key}.shb`);
         const count = Math.max(1, Math.ceil(it.size / piece));
         it.parts = it.parts || [];
@@ -380,6 +470,8 @@ class Backups {
           it.uploaded = (it.uploaded || 0) + (end - start + 1);
           this.savePending(pending);
         }
+        it.done = true;
+        this.savePending(pending);
         fs.rmSync(file, { force: true });
       }
 
@@ -402,6 +494,10 @@ class Backups {
       await this.prune(full).catch((e) => this.log('Prune failed:', e.message));
       return { tag: pending.tag, items: manifest.items.length, uploaded: total };
     } catch (e) {
+      if (e.cancelled || this.cancelled) {
+        await this.discardPending();
+        throw new Cancelled();
+      }
       // Keep what's uploaded so far; the next backup carries on from here.
       const p = this.readPending();
       if (p) { p.reason = e.message; this.savePending(p); }
@@ -409,6 +505,8 @@ class Backups {
       throw e;
     } finally {
       this.busy = false;
+      this.cancelled = false;
+      this.currentReq = null;
     }
   }
 

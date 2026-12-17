@@ -56,6 +56,11 @@ function request(url, opts = {}) {
       const rs = fs.createReadStream(opts.bodyFile.path, { start: opts.bodyFile.start, end: opts.bodyFile.end });
       rs.on('data', (c) => { sent += c.length; if (opts.onProgress) opts.onProgress(sent, bodyLen); });
       rs.on('error', (e) => req.destroy(e));
+      // On a slow upload the last few MB can sit in the network buffer for minutes with no events.
+      // Once everything is handed over, wait long enough for it to drain (at least 10 KB/s) instead of
+      // calling it dead after the short idle timeout.
+      rs.on('end', () => { if (opts.drainTimeout) req.setTimeout(opts.drainTimeout, () => req.destroy(new Error('Network timed out'))); });
+      if (opts.onRequest) opts.onRequest(req);
       rs.pipe(req);
     } else {
       if (opts.body != null) req.write(opts.body);
@@ -174,12 +179,13 @@ class GitHub {
     if (release.tag_name) await this.api('DELETE', `/repos/${full}/git/refs/tags/${encodeURIComponent(release.tag_name)}`).catch(() => {});
   }
 
-  async uploadAsset(release, name, filePath, { start = 0, end, contentType = 'application/octet-stream', onProgress, idleTimeout = 120000 } = {}) {
+  async uploadAsset(release, name, filePath, { start = 0, end, contentType = 'application/octet-stream', onProgress, idleTimeout = 120000, onRequest } = {}) {
     const size = fs.statSync(filePath).size;
     const last = end == null ? size - 1 : end;
     const base = release.upload_url.replace(/\{.*\}$/, '');
     const r = await request(`${base}?name=${encodeURIComponent(name)}`, {
-      method: 'POST', headers: this.headers({ 'Content-Type': contentType }), bodyFile: { path: filePath, start, end: last }, onProgress, timeout: idleTimeout,
+      method: 'POST', headers: this.headers({ 'Content-Type': contentType }), bodyFile: { path: filePath, start, end: last }, onProgress, timeout: idleTimeout, onRequest,
+      drainTimeout: Math.max(idleTimeout, 5 * 60000, Math.ceil((last - start + 1) / 10240) * 1000),
     });
     if (r.status >= 300) throw new GitHubError(`Upload of ${name} failed: ${(r.json && r.json.message) || r.status}`, r.status === 422 ? 409 : r.status);
     return r.json;

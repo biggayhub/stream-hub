@@ -179,7 +179,9 @@ function renderBackupStatus() {
   const last = S.settings.backup.last;
   $('#password-card').classList.toggle('hidden', S.hasPassword || !S.github.user);
   if (busy && (busy.kind === 'backup' || busy.kind === 'restore')) {
-    el.innerHTML = `<div class="status-dot run">${icon('cloud')}</div><div class="grow"><b>${esc(busy.text || 'Working')}</b><div class="bar"><div style="width:${Math.round((busy.pct || 0) * 100)}%"></div></div></div>`;
+    el.innerHTML = `<div class="status-dot run">${icon('cloud')}</div><div class="grow"><b>${esc(busy.text || 'Working')}</b><div class="bar"><div style="width:${Math.round((busy.pct || 0) * 100)}%"></div></div></div>`
+      + (busy.kind === 'backup' ? '<button class="btn" id="cancel-backup">Cancel</button>' : '');
+    if (busy.kind === 'backup') $('#cancel-backup').onclick = cancelBackup;
     return;
   }
   if (!S.github.user) { el.innerHTML = `<div class="status-dot warn">${icon('alert')}</div><div class="grow"><b>Sign in to GitHub to back up</b><div class="muted small">Backups go to a private repo on your account.</div></div><button class="btn primary" data-action="login">Sign in</button>`; return; }
@@ -189,12 +191,13 @@ function renderBackupStatus() {
   if (pend) {
     const pct = pend.total ? Math.round((pend.done / pend.total) * 100) : 0;
     el.innerHTML = `<div class="status-dot warn">${icon('alert')}</div><div class="grow"><b>Backup paused at ${pct}% (${fmtBytes(pend.done)} of ${fmtBytes(pend.total)} uploaded)</b>
-      <div class="muted small">${esc(pend.reason || 'It was interrupted.')} What's uploaded is kept. It carries on by itself within 30 minutes, or now:</div>
-      <div class="bar"><div style="width:${pct}%"></div></div></div><button class="btn primary" id="resume-backup">Continue</button>`;
+      <div class="muted small">${esc(pend.reason || 'It was interrupted.')} What's uploaded is kept. It carries on by itself within 10 minutes, or now:</div>
+      <div class="bar"><div style="width:${pct}%"></div></div></div><div class="row"><button class="btn" id="cancel-backup">Cancel</button><button class="btn primary" id="resume-backup">Continue</button></div>`;
     $('#resume-backup').onclick = () => $('#backup-now').click();
+    $('#cancel-backup').onclick = cancelBackup;
     return;
   }
-  if (res && !res.ok) {
+  if (res && !res.ok && !res.cancelled) {
     el.innerHTML = `<div class="status-dot warn" style="color:var(--red);background:rgba(255,69,58,0.16)">${icon('alert')}</div><div class="grow"><b>Last backup failed ${esc(fmtWhen(res.at))}</b>
       <div class="muted small">${esc(res.error || '')}</div></div><button class="btn primary" id="retry-backup">Try again</button>`;
     $('#retry-backup').onclick = () => $('#backup-now').click();
@@ -203,6 +206,12 @@ function renderBackupStatus() {
   const ok = last && Date.now() - Date.parse(last) < 3 * 86400000;
   el.innerHTML = `<div class="status-dot ${ok ? 'ok' : 'warn'}">${icon(ok ? 'check' : 'alert')}</div><div class="grow"><b>${last ? `Last backup ${esc(fmtWhen(last))}` : 'No backup yet'}</b>
     <div class="muted small">${res && res.ok && res.uploaded != null ? `${fmtBytes(res.uploaded)} uploaded (unchanged files are skipped). ` : ''}${S.settings.backup.auto ? 'Backs up once a day while Stream Hub is running (it sits in the tray).' : 'Automatic backups are off.'} Saved to ${esc(S.github.user)}/stream-backups (private).</div></div>`;
+}
+
+async function cancelBackup() {
+  if (!confirm('Cancel this backup? What it uploaded so far is thrown away. Your earlier backups are not touched.')) return;
+  const b = $('#cancel-backup'); if (b) { b.disabled = true; b.textContent = 'Cancelling…'; }
+  await safe('backupCancel');
 }
 
 let plan = [];
