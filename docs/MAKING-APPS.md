@@ -2,7 +2,7 @@
 
 ## Paste this to the AI first
 
-> I use **Stream Hub** to install, update and remove my stream tools. Build this app so it follows the Stream Hub rules below exactly. Give me the finished app as **one .zip file** I can download, containing a single folder with the app and a `streamhub.json` at its top. I must never need a terminal: no commands to run, no `pip install`, no `npm install`, no `sudo`. Everything the app needs has to be inside the zip, and it has to start from Stream Hub's Open button. Save all settings, logins and logs only in the `data` folder inside the app's folder. I'm on Garuda Linux (Arch-based) with KDE Plasma (Wayland). Use a polished, dark, Apple-like design. When you change the app later, raise the `version` in `streamhub.json` and give me a new zip.
+> I use **Stream Hub** to install, update and remove my stream tools. Build this app so it follows the Stream Hub rules below exactly. Give me the finished app as **one .zip file** I can download, containing a single folder with the app and a `streamhub.json` at its top. I must never need a terminal: no commands to run, no `pip install`, no `npm install`, no `sudo`. Everything the app needs has to be inside the zip, and it has to start from Stream Hub's Open button. Save all settings, logins and logs only in the `data` folder inside the app's folder. I'm on Garuda Linux (Arch-based) with KDE Plasma (Wayland). Use a polished, dark, Apple-like design. When you change the app later, raise the `version` in `streamhub.json` and give me a new zip. **If I already had this app installed some other way** (for example in ~/Downloads, ~/.config or ~/.local, with its own menu entry, autostart, KDE shortcut or background service), follow the "Moving an app that's already installed" section: on first run it must copy my old settings and logins into `data/`, keep a backup of the old files, and only then clean up the old install.
 
 Then paste the rest of this document under it.
 
@@ -31,6 +31,31 @@ Then paste the rest of this document under it.
    Never write to `~/.config`, the home folder, or anywhere else. Anything outside `data/` is replaced on update and isn't backed up.
 4. **No secrets in the code.** Twitch Client IDs, tokens and passwords are typed into the app by Mike and saved in `data/`. Never put them in the zip, the code or a log.
 5. **Starts from the folder.** The `run` command in `streamhub.json` is run from inside the app's folder. If it's a script, make sure it is a plain command like `python3 main.py` (Stream Hub also marks `./something` as executable for you).
+
+## Moving an app that's already installed
+
+Some of Mike's apps were installed before Stream Hub, in places like `~/Downloads/<App>`, `~/.config/<App>`, `~/.local/share/<App>` or `~/.local/bin`, often with their own app-menu entry, autostart entry, KDE shortcut or systemd user service. When you make such an app work with Stream Hub, add a **one-time migration** that runs the first time the new version starts from Stream Hub. Mike must not have to do anything by hand.
+
+**1. Find the old install.** First ask Mike (or check the old code) where the old version kept its things, and list every location in the code:
+- Settings, logins, tokens, history: e.g. `~/.config/<App>/`, `~/.local/share/<App>/`, a file next to the old program.
+- Old program files: e.g. `~/Downloads/<App>/`, `~/.local/bin/<app>`, `~/Applications/<App>.AppImage`.
+- App-menu entries: `~/.local/share/applications/*.desktop` whose `Exec=` points at the old program.
+- Autostart: `~/.config/autostart/*.desktop` for the app.
+- KDE shortcuts: `.desktop` files made for hotkeys (also in `~/.local/share/applications/`), and entries for them in `~/.config/kglobalshortcutsrc`.
+- Background services: `~/.config/systemd/user/<app>.service`.
+
+**2. Copy settings in.** Copy (don't move) the old settings and logins into the new `data/` folder, converting the format if it changed. Only copy if `data/` doesn't already have them, so it never overwrites newer settings. Check the copy worked (files exist, JSON parses, sizes match) before going on.
+
+**3. Keep a backup.** Before deleting anything, put the old files in a zip or folder at `data/migrated-backup-<date>/` (settings, the old `.desktop` files, the old service file). Never delete anything that wasn't copied and backed up.
+
+**4. Clean up the old install, only after steps 2 and 3 worked:**
+- Delete the old menu, autostart and hotkey `.desktop` files that point at the old program, so there are no duplicate menu entries or a second copy starting at login. Stream Hub makes the new menu entry itself.
+- For a systemd user service: stop and disable it (`systemctl --user disable --now <app>.service`), then remove the file. Only if the app really needs a background service, install a new one pointing at the new folder.
+- KDE hotkeys: if the old shortcuts launched the old program, recreate the same hotkey `.desktop` files pointing at the new folder before removing the old ones, so Mike's key bindings keep working. Don't edit `kglobalshortcutsrc` by hand unless you're sure; matching file names keep the bindings.
+- Delete the old program files and old settings folder last. (The backup from step 3 is kept.)
+- The app does all of this itself in code. Never ask Mike to run commands.
+
+**5. Run once, and say what happened.** Write `data/migrated.json` with the date and what was moved and removed, and skip the migration if it exists. Show Mike a short message in the app the first time, such as "Moved your settings from the old install and removed the old copy." If anything failed, leave the old install alone and say so.
 
 ## streamhub.json
 
@@ -119,3 +144,4 @@ For Electron apps, build with electron-builder's Linux `tar.gz` target in the wo
 - [ ] Every setting, login and log is saved in the app's own `data/` folder
 - [ ] No secrets in the files
 - [ ] `id` and `folder` unchanged from the previous version, `version` raised
+- [ ] If it replaces an older install: one-time migration copies settings into `data/`, keeps a backup, then removes the old program, menu, autostart, shortcut and service files
