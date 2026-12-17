@@ -102,6 +102,7 @@ function shortHash(s) { return crypto.createHash('sha256').update(String(s)).dig
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 class Cancelled extends Error { constructor() { super('Backup cancelled'); this.cancelled = true; } }
+class PausedByUser extends Error { constructor() { super('Paused by you'); this.userPaused = true; } }
 
 // Splits a folder's top-level entries into groups: each big file or subfolder alone, small ones together.
 function folderGroups(dir) {
@@ -241,7 +242,7 @@ class Backups {
     if (!p) return null;
     const total = p.items.reduce((s, i) => s + (i.reuse ? 0 : (i.size || 0)), 0);
     const done = p.items.reduce((s, i) => s + (i.reuse ? 0 : (i.uploaded || 0)), 0);
-    return { tag: p.tag, started: p.started, total, done, reason: p.reason || '' };
+    return { tag: p.tag, started: p.started, total, done, reason: p.reason || '', held: !!p.held };
   }
 
   // Uploads one piece, retrying with growing waits. Throws only after every retry failed.
@@ -252,7 +253,23 @@ class Backups {
       this.wake = () => { clearTimeout(t); this.wake = null; resolve(); };
     });
   }
-  checkCancel() { if (this.cancelled) throw new Cancelled(); }
+  checkCancel() {
+    if (this.cancelled) throw new Cancelled();
+    if (this.pausing) throw new PausedByUser();
+  }
+
+  // Stops a running backup but keeps what's uploaded. It waits until you press Continue.
+  pause() {
+    if (!this.busy) {
+      const p = this.readPending();
+      if (p) { p.held = true; p.reason = 'Paused by you'; this.savePending(p); }
+      return { running: false };
+    }
+    this.pausing = true;
+    if (this.currentReq) this.currentReq.destroy(new PausedByUser());
+    if (this.wake) this.wake();
+    return { running: true };
+  }
 
   // Stops a running backup, or throws away a paused one. Nothing that's already finished is touched.
   async cancel() {
@@ -352,6 +369,7 @@ class Backups {
     if (!password) throw new Error('Set a recovery password first');
     this.busy = true;
     this.cancelled = false;
+    this.pausing = false;
     const work = path.join(this.cacheDir(), 'work');
     fs.mkdirSync(work, { recursive: true });
     let full;
@@ -372,6 +390,7 @@ class Backups {
         if (!release) { this.clearPending(); fs.mkdirSync(work, { recursive: true }); pending = null; }
         else {
           this.log(`Resuming paused backup ${pending.tag}`);
+          if (pending.held) { delete pending.held; this.savePending(pending); }
           onProgress({ text: 'Checking what changed', pct: 0 });
           release.full = full;
           await this.reconcile(pending, release, full);
@@ -505,13 +524,16 @@ class Backups {
         throw new Cancelled();
       }
       // Keep what's uploaded so far; the next backup carries on from here.
+      const byUser = !!(e.userPaused || this.pausing);
       const p = this.readPending();
-      if (p) { p.reason = e.message; this.savePending(p); }
-      this.store.set({ backup: { lastResult: { ok: false, at: new Date().toISOString(), error: e.message, paused: !!p, uploaded: null, items: null } } });
+      if (p) { p.reason = byUser ? 'Paused by you' : e.message; if (byUser) p.held = true; this.savePending(p); }
+      this.store.set({ backup: { lastResult: { ok: false, at: new Date().toISOString(), error: byUser ? 'Paused by you' : e.message, paused: !!p, userPaused: byUser, uploaded: null, items: null } } });
+      if (byUser) throw new PausedByUser();
       throw e;
     } finally {
       this.busy = false;
       this.cancelled = false;
+      this.pausing = false;
       this.currentReq = null;
     }
   }

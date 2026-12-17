@@ -106,3 +106,22 @@ test('a backup.json left from an earlier try does not block finishing', async ()
   assert.strictEqual(copies.length, 1);
   assert.ok(!fs.readFileSync(copies[0].url, 'utf8').includes('"old"'));
 });
+
+test('pause keeps what is uploaded and waits; continue finishes it', async () => {
+  const { gh, backups } = setup();
+  gh.failFrom = 0;
+  let n = 0;
+  const orig = gh.uploadAsset.bind(gh);
+  gh.uploadAsset = async (...a) => { n += 1; if (n === 6) gh.hang = true; return orig(...a); };
+  const run = backups.run();
+  while (!gh.hanging) await new Promise((res) => setTimeout(res, 10));
+  backups.pause();
+  await assert.rejects(run, /Paused by you/);
+  const info = backups.pendingInfo();
+  assert.strictEqual(info.held, true);
+  assert.ok(info.done > 0);
+  gh.hang = false; gh.hanging = false; gh.uploadAsset = orig;
+  const r = await backups.run();
+  assert.strictEqual(r.items, 2);
+  assert.strictEqual(backups.readPending(), null);
+});

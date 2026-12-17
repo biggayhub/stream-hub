@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('hub', {
   backupDetails: call('backup:details'),
   backupRun: call('backup:run'),
   backupCancel: call('backup:cancel'),
+  backupPause: call('backup:pause'),
+  appsStop: call('apps:stop'),
   restore: call('backup:restore'),
   setPassword: call('backup:setPassword'),
   addFolder: call('backup:addFolder'),

@@ -190,11 +190,21 @@ async function refreshApps() {
   return state().apps;
 }
 
+let stoppingInstall = false;
 async function installApp(id) {
-  if (busy) throw new Error('Wait for the current task to finish');
+  if (busy) throw new Error(busy.kind === 'backup' ? 'A backup is running. Pause it on the Backups page first.' : 'Wait for the current task to finish');
+  stoppingInstall = false;
   setBusy({ kind: 'install', id, text: 'Starting', pct: 0 });
   try {
-    await apps.install(id, (p) => setBusy({ kind: 'install', id, text: p.text, pct: p.pct }));
+    try {
+      await apps.install(id, (p) => {
+        if (stoppingInstall) { gh.stopDownloads(); return; }
+        setBusy({ kind: 'install', id, text: p.text, pct: p.pct });
+      });
+    } catch (e) {
+      if (stoppingInstall || e.stopped) { log(`Install of ${id} stopped`); throw new Error('Stopped. Nothing was changed.'); }
+      throw e;
+    }
     log(`Installed ${id}`);
     if (id === config.SELF_ID && app.isPackaged) {
       // Hub just replaced its own files: start the new copy.
@@ -234,7 +244,8 @@ async function runBackup(source) {
     notify('Backup finished', 'Your tools, OBS settings and stream assets are backed up.');
     return r;
   } catch (e) {
-    if (e.cancelled) { log('Backup cancelled'); notify('Backup cancelled', 'Nothing was changed in your earlier backups.'); throw e; }
+    if (e.cancelled) { log('Backup cancelled'); notify('Backup stopped', 'The unfinished backup was thrown away. Your earlier backups are not touched.'); throw e; }
+    if (e.userPaused) { log('Backup paused by user'); notify('Backup paused', 'It waits until you press Continue on the Backups page.'); throw e; }
     log('Backup failed:', e);
     const paused = !!backups.readPending();
     notify(paused ? 'Backup paused' : 'Backup failed', paused ? `${e.message}. What's uploaded is kept; it carries on next time.` : e.message);
@@ -268,7 +279,7 @@ function startTimers() {
       const pending = backups.readPending();
       const lastTry = s.backup.lastResult ? Date.parse(s.backup.lastResult.at) : 0;
       // A paused backup carries on by itself (every 30 min); otherwise back up once a day.
-      if (pending && Date.now() - lastTry > 8 * 60 * 1000) runBackup('auto').catch(() => {});
+      if (pending && !pending.held && Date.now() - lastTry > 8 * 60 * 1000) runBackup('auto').catch(() => {});
       else if (!pending && s.backup.auto && Date.now() - last > 23 * 3600 * 1000) runBackup('auto').catch(() => {});
     }
   };
@@ -418,6 +429,8 @@ function wire() {
   h('backup:details', (tag) => backups.details(tag));
   h('backup:run', () => runBackup('ui'));
   h('backup:cancel', async () => { const r = await backups.cancel(); pushState(); return r; });
+  h('backup:pause', () => { const r = backups.pause(); pushState(); return r; });
+  h('apps:stop', () => { if (busy && busy.kind === 'install') { stoppingInstall = true; gh.stopDownloads(); } return true; });
   h('backup:restore', (tag, password, keys) => runRestore(tag, password, keys));
   h('backup:setPassword', async (pw) => {
     if (!pw || String(pw).length < 12) throw new Error('Use at least 12 characters. A short sentence you can remember works well.');

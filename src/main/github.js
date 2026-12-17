@@ -50,6 +50,7 @@ function request(url, opts = {}) {
       res.on('error', reject);
     });
     req.on('error', reject);
+    if (opts.onRequest) opts.onRequest(req);
     req.setTimeout(opts.timeout || 120000, () => req.destroy(new Error('Network timed out')));
     if (opts.bodyFile) {
       let sent = 0;
@@ -60,7 +61,6 @@ function request(url, opts = {}) {
       // Once everything is handed over, wait long enough for it to drain (at least 10 KB/s) instead of
       // calling it dead after the short idle timeout.
       rs.on('end', () => { if (opts.drainTimeout) req.setTimeout(opts.drainTimeout, () => req.destroy(new Error('Network timed out'))); });
-      if (opts.onRequest) opts.onRequest(req);
       rs.pipe(req);
     } else {
       if (opts.body != null) req.write(opts.body);
@@ -74,7 +74,10 @@ class GitHubError extends Error {
 }
 
 class GitHub {
-  constructor(getToken) { this.getToken = getToken; }
+  constructor(getToken) { this.getToken = getToken; this.downloads = new Set(); }
+
+  // Stops every download in progress (used by Stop on an install or update).
+  stopDownloads() { for (const r of this.downloads) r.destroy(Object.assign(new Error('Stopped'), { stopped: true })); }
 
   headers(extra) {
     const h = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(extra || {}) };
@@ -201,7 +204,8 @@ class GitHub {
   }
 
   async downloadAsset(asset, dest, onProgress) {
-    const r = await request(asset.url, { headers: this.headers({ Accept: 'application/octet-stream' }), toFile: dest, onProgress, timeout: 120000 });
+    const r = await request(asset.url, { headers: this.headers({ Accept: 'application/octet-stream' }), toFile: dest, onProgress, timeout: 120000,
+      onRequest: (req) => { this.downloads.add(req); req.on('close', () => this.downloads.delete(req)); } });
     if (r.status >= 300) throw new GitHubError(`Download of ${asset.name} failed (HTTP ${r.status})`, r.status);
     return dest;
   }

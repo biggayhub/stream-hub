@@ -104,7 +104,7 @@ function renderApps() {
     const ver = a.installed ? `Version ${esc(a.installedVersion || '?')}` : (a.latestVersion ? `Version ${esc(a.latestVersion)} available` : 'No build published yet');
     const self = a.id === 'stream-hub';
     let actions = '';
-    if (working) actions = `<span class="progress-text">${esc(busy.text || '')}</span>`;
+    if (working) actions = `<span class="progress-text">${esc(busy.text || '')}</span><button class="btn" data-stop-install>Stop</button>`;
     else if (!a.installed) actions = `<button class="btn primary" data-install="${esc(a.id)}" ${a.canInstall && !busy ? '' : 'disabled'}>${icon('download')}Install</button>`;
     else {
       if (a.updateAvailable && a.canInstall) actions += `<button class="btn primary" data-install="${esc(a.id)}" ${busy ? 'disabled' : ''}>${icon('download')}${self ? 'Update & restart' : 'Update'}</button>`;
@@ -121,6 +121,7 @@ function renderApps() {
     </div>`;
   }).join('');
   $$('[data-install]', box).forEach((b) => b.onclick = () => install(b.dataset.install));
+  $$('[data-stop-install]', box).forEach((b) => b.onclick = async () => { b.disabled = true; b.textContent = 'Stopping…'; await safe('appsStop'); });
   $$('[data-launch]', box).forEach((b) => b.onclick = async () => { const n = S.apps.find((x) => x.id === b.dataset.launch); if (await safe('launch', b.dataset.launch) !== undefined) toast(`Opening ${n.name}`); });
   $$('[data-menu]', box).forEach((b) => b.onclick = (e) => openMenu(e, S.apps.find((x) => x.id === b.dataset.menu)));
 }
@@ -180,8 +181,11 @@ function renderBackupStatus() {
   $('#password-card').classList.toggle('hidden', S.hasPassword || !S.github.user);
   if (busy && (busy.kind === 'backup' || busy.kind === 'restore')) {
     el.innerHTML = `<div class="status-dot run">${icon('cloud')}</div><div class="grow"><b>${esc(busy.text || 'Working')}</b><div class="bar"><div style="width:${Math.round((busy.pct || 0) * 100)}%"></div></div></div>`
-      + (busy.kind === 'backup' ? '<button class="btn" id="cancel-backup">Cancel</button>' : '');
-    if (busy.kind === 'backup') $('#cancel-backup').onclick = cancelBackup;
+      + (busy.kind === 'backup' ? '<div class="row"><button class="btn" id="cancel-backup">Stop</button><button class="btn" id="pause-backup">Pause</button></div>' : '');
+    if (busy.kind === 'backup') {
+      $('#cancel-backup').onclick = cancelBackup;
+      $('#pause-backup').onclick = async () => { const b = $('#pause-backup'); b.disabled = true; b.textContent = 'Pausing…'; await safe('backupPause'); };
+    }
     return;
   }
   if (!S.github.user) { el.innerHTML = `<div class="status-dot warn">${icon('alert')}</div><div class="grow"><b>Sign in to GitHub to back up</b><div class="muted small">Backups go to a private repo on your account.</div></div><button class="btn primary" data-action="login">Sign in</button>`; return; }
@@ -191,8 +195,8 @@ function renderBackupStatus() {
   if (pend) {
     const pct = pend.total ? Math.round((pend.done / pend.total) * 100) : 0;
     el.innerHTML = `<div class="status-dot warn">${icon('alert')}</div><div class="grow"><b>Backup paused at ${pct}% (${fmtBytes(pend.done)} of ${fmtBytes(pend.total)} uploaded)</b>
-      <div class="muted small">${esc(pend.reason || 'It was interrupted.')} What's uploaded is kept. It carries on by itself within 10 minutes, or now:</div>
-      <div class="bar"><div style="width:${pct}%"></div></div></div><div class="row"><button class="btn" id="cancel-backup">Cancel</button><button class="btn primary" id="resume-backup">Continue</button></div>`;
+      <div class="muted small">${pend.held ? 'Paused by you. What\'s uploaded is kept. It waits until you press Continue.' : `${esc(pend.reason || 'It was interrupted.')} What's uploaded is kept. It carries on by itself within 10 minutes, or now:`}</div>
+      <div class="bar"><div style="width:${pct}%"></div></div></div><div class="row"><button class="btn" id="cancel-backup">Stop</button><button class="btn primary" id="resume-backup">Continue</button></div>`;
     $('#resume-backup').onclick = () => $('#backup-now').click();
     $('#cancel-backup').onclick = cancelBackup;
     return;
@@ -209,8 +213,8 @@ function renderBackupStatus() {
 }
 
 async function cancelBackup() {
-  if (!confirm('Cancel this backup? What it uploaded so far is thrown away. Your earlier backups are not touched.')) return;
-  const b = $('#cancel-backup'); if (b) { b.disabled = true; b.textContent = 'Cancelling…'; }
+  if (!confirm('Stop this backup? What it uploaded so far is thrown away. Your earlier backups are not touched.\n\nTo keep it for later, use Pause instead.')) return;
+  const b = $('#cancel-backup'); if (b) { b.disabled = true; b.textContent = 'Stopping…'; }
   await safe('backupCancel');
 }
 
