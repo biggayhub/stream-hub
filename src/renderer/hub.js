@@ -66,9 +66,13 @@ function render() {
   if (!S) return;
   const signed = !!S.github.user;
   const acc = $('#account');
-  acc.className = `account${signed ? '' : ' out'}`;
-  acc.innerHTML = signed ? `${S.github.avatar ? `<img src="${esc(S.github.avatar)}" alt="">` : ''}${esc(S.github.user)}` : `${icon('github')}Sign in`;
-  acc.onclick = () => (signed ? go('settings') : startLogin());
+  const expired = signed && S.github.expired;
+  acc.className = `account${signed ? '' : ' out'}${expired ? ' expired' : ''}`;
+  acc.innerHTML = signed
+    ? `${S.github.avatar ? `<img src="${esc(S.github.avatar)}" alt="">` : ''}${esc(S.github.user)}${expired ? ' · Reconnect' : ''}`
+    : `${icon('github')}${S.github.locked ? 'Keyring locked' : 'Sign in'}`;
+  acc.title = expired ? 'GitHub stopped accepting the sign-in. Click to reconnect.' : '';
+  acc.onclick = () => (expired ? startLogin() : signed ? go('settings') : startLogin());
   $('#nav-foot').innerHTML = `Stream Hub <b>${esc(S.version)}</b><br>${S.settings.backup.last ? `Backed up ${esc(fmtWhen(S.settings.backup.last))}` : 'Not backed up yet'}`;
   renderApps();
   renderBackupStatus();
@@ -321,8 +325,9 @@ $('#restore-go').onclick = async () => {
 function renderSettings() {
   const s = S.settings;
   $('#gh-account').innerHTML = S.github.user
-    ? `<div class="row">${S.github.avatar ? `<img src="${esc(S.github.avatar)}" style="width:32px;height:32px;border-radius:50%" alt="">` : ''}<div><b>${esc(S.github.user)}</b><div class="muted small">Signed in</div></div></div>
-       <button class="btn ghost" id="logout">${icon('logout')}Sign out</button>`
+    ? `<div class="row">${S.github.avatar ? `<img src="${esc(S.github.avatar)}" style="width:32px;height:32px;border-radius:50%" alt="">` : ''}<div><b>${esc(S.github.user)}</b><div class="muted small" ${S.github.expired ? 'style="color:var(--orange)"' : ''}>${S.github.expired ? 'Sign-in stopped working. Reconnect to keep backups and updates going.' : 'Signed in'}</div></div></div>
+       <div class="row"><button class="btn ${S.github.expired ? 'primary' : ''}" data-action="login">${icon('github')}Reconnect</button><button class="btn ghost" id="logout">${icon('logout')}Sign out</button></div>`
+    : S.github.locked ? `<div class="muted">Your desktop keyring is locked, so the saved sign-in can't be read yet. Unlock it or log out and back in.</div><button`
     : `<div class="muted">Not signed in</div><button class="btn primary" data-action="login">${icon('github')}Sign in with GitHub</button>`;
   const lo = $('#logout'); if (lo) lo.onclick = () => safe('logout');
   $('#keyring-note').innerHTML = S.keyring.strong

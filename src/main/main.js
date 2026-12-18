@@ -114,7 +114,7 @@ function state() {
     settings: sec,
     streamRoot: streamRoot(),
     toolsDir: toolsDir(),
-    github: { user: secrets.githubUser || null, avatar: secrets.githubAvatar || null, clientIdSet: !!clientId() },
+    github: { user: secrets.githubUser || null, avatar: secrets.githubAvatar || null, clientIdSet: !!clientId(), expired: !!secrets.githubTokenBad, locked: !!store.secretsLocked },
     hasPassword: !!secrets.recoveryPassword,
     apps: apps.list().map((a) => ({ ...(a.id === config.SELF_ID && !a.icon ? { ...a, icon: ICON } : a), restartNeeded: restartNeeded.has(a.id) })),
     busy,
@@ -164,7 +164,7 @@ async function startLogin() {
       let r;
       try { r = await GitHub.pollDeviceLogin(id, d.device_code); } catch (e) { log('Login poll failed:', e.message); continue; }
       if (r.access_token) {
-        store.setSecrets({ githubToken: r.access_token });
+        store.setSecrets({ githubToken: r.access_token, githubTokenBad: null });
         try {
           const me = await gh.me();
           store.setSecrets({ githubUser: me.login, githubAvatar: me.avatar_url });
@@ -518,6 +518,19 @@ app.whenReady().then(async () => {
   apps = new Apps({ gh, toolsDir, cacheDir, log, extraRepos: () => store.get().extraRepos });
   backups = new Backups({ gh, apps, store, cacheDir, log, version: app.getVersion(), ctx: () => ({ streamRoot: streamRoot(), toolsDir: toolsDir() }) });
   log(`Stream Hub ${app.getVersion()} starting. Stream folder: ${streamRoot()}`);
+  // GitHub said the saved sign-in no longer works: remember it and say so, instead of failing quietly.
+  gh.onUnauthorized = () => {
+    const s = store.getSecrets();
+    if (!s.githubToken || s.githubTokenBad) return;
+    try { store.setSecrets({ githubTokenBad: true }); } catch { return; }
+    log('GitHub rejected the saved sign-in (401)');
+    notify('Reconnect GitHub', 'GitHub stopped accepting Stream Hub\'s sign-in. Open Stream Hub and click Reconnect.');
+    pushState();
+  };
+  // Check the sign-in shortly after start and every 6 hours.
+  const checkSignIn = () => { if (store.getSecrets().githubToken) gh.me().catch(() => {}); pushState(); };
+  setTimeout(checkSignIn, 20 * 1000);
+  setInterval(checkSignIn, 6 * 3600 * 1000);
   recordSelf();
   try { apps.cleanupOld(); } catch { /* next time */ }
   // A backup or restore that was cut off can leave files in the cache; remove them.

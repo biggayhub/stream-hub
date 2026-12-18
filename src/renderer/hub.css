@@ -38,6 +38,7 @@ a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: unde
 .account:hover { background: var(--fill); }
 .account img { width: 24px; height: 24px; border-radius: 50%; }
 .account.out { padding: 5px 12px; }
+.account.expired { background: rgba(255,159,10,0.18); color: var(--orange); }
 .busy-chip { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); max-width: 340px; }
 .busy-chip span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

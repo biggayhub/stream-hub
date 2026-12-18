@@ -55,16 +55,24 @@ class Store {
   // { githubToken, githubUser, recoveryPassword }
   getSecrets() {
     let raw;
+    this.secretsLocked = false;
     try { raw = JSON.parse(fs.readFileSync(this.secretFile, 'utf8')); } catch { return {}; }
     try {
       const buf = Buffer.from(raw.data, 'base64');
       const text = raw.enc ? safeStorage.decryptString(buf) : buf.toString('utf8');
       return JSON.parse(text) || {};
-    } catch { return {}; }
+    } catch {
+      // The desktop keyring isn't ready (e.g. right after login). The file is fine; try again later.
+      this.secretsLocked = true;
+      return {};
+    }
   }
 
   setSecrets(patch) {
-    const next = { ...this.getSecrets(), ...patch };
+    const cur = this.getSecrets();
+    // Never overwrite saved sign-ins with a blank copy just because the keyring couldn't unlock them.
+    if (this.secretsLocked) throw new Error('Your desktop keyring is locked, so Stream Hub can\'t read its saved sign-in yet. Unlock it (or log out and back in) and try again.');
+    const next = { ...cur, ...patch };
     for (const k of Object.keys(next)) if (next[k] == null) delete next[k];
     const text = JSON.stringify(next);
     let enc = false;

@@ -97,7 +97,10 @@ class GitHub {
       // "Validation Failed" alone says nothing; add GitHub's details so the log shows the real reason.
       const det = r.json && Array.isArray(r.json.errors) ? r.json.errors.map((e) => e.message || [e.field, e.code].filter(Boolean).join(' ')).filter(Boolean) : [];
       if (det.length) msg += ` (${det.join('; ')})`;
-      if (r.status === 401) throw new GitHubError('GitHub sign-in expired. Sign in again.', 401);
+      if (r.status === 401) {
+        if (this.onUnauthorized) { try { this.onUnauthorized(); } catch { /* ignore */ } }
+        throw new GitHubError('GitHub sign-in stopped working. Click your name at the top right and choose Reconnect.', 401);
+      }
       throw new GitHubError(`GitHub: ${msg}`, r.status);
     }
     return r.json;
