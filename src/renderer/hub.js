@@ -108,7 +108,8 @@ function renderApps() {
     else if (!a.installed) actions = `<button class="btn primary" data-install="${esc(a.id)}" ${a.canInstall && !busy ? '' : 'disabled'}>${icon('download')}Install</button>`;
     else {
       if (a.updateAvailable && a.canInstall) actions += `<button class="btn primary" data-install="${esc(a.id)}" ${busy ? 'disabled' : ''}>${icon('download')}${self ? 'Update & restart' : 'Update'}</button>`;
-      if (!self && a.hasRun) actions += `<button class="btn" data-launch="${esc(a.id)}">${icon('play')}Open</button>`;
+      if (!self && a.hasRun && a.restartNeeded) actions += `<button class="btn primary" data-restart="${esc(a.id)}" title="It's still running the old version">${icon('play')}Restart to finish update</button>`;
+      else if (!self && a.hasRun) actions += `<button class="btn" data-launch="${esc(a.id)}">${icon('play')}Open</button>`;
       actions += `<button class="icon-btn" data-menu="${esc(a.id)}" title="More">${icon('more')}</button>`;
     }
     return `<div class="app">
@@ -122,6 +123,7 @@ function renderApps() {
   }).join('');
   $$('[data-install]', box).forEach((b) => b.onclick = () => install(b.dataset.install));
   $$('[data-stop-install]', box).forEach((b) => b.onclick = async () => { b.disabled = true; b.textContent = 'Stopping…'; await safe('appsStop'); });
+  $$('[data-restart]', box).forEach((b) => b.onclick = async () => { b.disabled = true; const n = S.apps.find((x) => x.id === b.dataset.restart); if (await safe('restartApp', b.dataset.restart) !== undefined) toast(`${n.name} restarted on the new version`, 'ok'); });
   $$('[data-launch]', box).forEach((b) => b.onclick = async () => { const n = S.apps.find((x) => x.id === b.dataset.launch); if (await safe('launch', b.dataset.launch) !== undefined) toast(`Opening ${n.name}`); });
   $$('[data-menu]', box).forEach((b) => b.onclick = (e) => openMenu(e, S.apps.find((x) => x.id === b.dataset.menu)));
 }

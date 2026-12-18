@@ -76,3 +76,34 @@ test('small update downloads only app.asar when the runtime matches', async () =
   assert.ok(fs.statSync(path.join(dir, 'onescreen')).mode & 0o100, 'still executable');
   assert.strictEqual(apps.findInstalled('onescreen').installedVersion, '0.4.4');
 });
+
+test('updating an open tool keeps its old files until it is restarted', async () => {
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'shub-run-'));
+  const appDir = path.join(src, 'ticker');
+  fs.mkdirSync(appDir);
+  // "exec sleep" keeps the tool's process alive with its working folder inside the install.
+  const write = (v) => { fs.writeFileSync(path.join(appDir, 'streamhub.json'), JSON.stringify({ id: 'ticker', name: 'Ticker', version: v, run: `echo ${v} > data/ran; exec sleep 30` })); execFileSync('tar', ['-czf', path.join(src, `t-${v}.tar.gz`), '-C', src, 'ticker']); };
+  write('1.0.0');
+  const apps = new Apps({ gh: null, toolsDir: () => tools, cacheDir: () => cache, log: () => {}, extraRepos: () => [] });
+  await apps.installFromFile(path.join(src, 't-1.0.0.tar.gz'));
+  apps.launch('ticker');
+  const waitFor = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await new Promise((r) => setTimeout(r, 100)); };
+  await waitFor(() => apps.runningPids('ticker').length > 0);
+  const oldPids = apps.runningPids('ticker');
+  assert.ok(oldPids.length > 0, 'running');
+
+  write('1.1.0');
+  await apps.installFromFile(path.join(src, 't-1.1.0.tar.gz'));
+  const leftovers = () => fs.readdirSync(tools).filter((n) => n.startsWith('.Ticker.old-'));
+  assert.strictEqual(leftovers().length, 1, 'old files kept while it runs');
+  apps.cleanupOld();
+  assert.strictEqual(leftovers().length, 1, 'still in use');
+
+  await apps.restartApp('ticker');
+  await waitFor(() => fs.existsSync(path.join(tools, 'Ticker', 'data', 'ran')) && fs.readFileSync(path.join(tools, 'Ticker', 'data', 'ran'), 'utf8').trim() === '1.1.0');
+  assert.strictEqual(fs.readFileSync(path.join(tools, 'Ticker', 'data', 'ran'), 'utf8').trim(), '1.1.0');
+  for (const p of oldPids) assert.throws(() => process.kill(p, 0), 'old copy closed');
+  assert.strictEqual(leftovers().length, 0, 'old files removed');
+  await apps.stopApp('ticker');
+  assert.strictEqual(apps.runningPids('ticker').length, 0);
+});

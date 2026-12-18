@@ -295,9 +295,52 @@ class Apps {
 
     onProgress({ step: 'swap', text: 'Finishing' });
     const old = path.join(tools, `.${m.folder}.old-${stamp}`);
+    // If the app is open, its old files stay on disk until it's restarted, so it can't crash mid-stream
+    // reading a file that's gone. cleanupOld() removes them once nothing uses them.
+    const inUse = fs.existsSync(target) && pidsUnder([target]).length > 0;
     if (fs.existsSync(target)) fs.renameSync(target, old);
     fs.renameSync(fresh, target);
-    if (fs.existsSync(old)) fs.rmSync(old, { recursive: true, force: true });
+    if (fs.existsSync(old) && !inUse) fs.rmSync(old, { recursive: true, force: true });
+  }
+
+  // Process ids of a tool that's open right now (including an older copy left from an update).
+  runningPids(id) {
+    const a = this.findInstalled(id);
+    if (!a) return [];
+    const tools = this.toolsDir();
+    const dirs = [a.dir];
+    try { for (const n of fs.readdirSync(tools)) if (n.startsWith(`.${path.basename(a.dir)}.old-`)) dirs.push(path.join(tools, n)); } catch { /* none */ }
+    return pidsUnder(dirs);
+  }
+
+  // Closes a tool politely, then firmly if it doesn't close within 8 seconds.
+  async stopApp(id) {
+    let pids = this.runningPids(id);
+    if (!pids.length) return false;
+    for (const p of pids) { try { process.kill(p, 'SIGTERM'); } catch { /* gone */ } }
+    for (let i = 0; i < 40 && pids.length; i++) { await new Promise((r) => setTimeout(r, 200)); pids = this.runningPids(id); }
+    for (const p of pids) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } }
+    await new Promise((r) => setTimeout(r, 300));
+    return true;
+  }
+
+  async restartApp(id, openExternal) {
+    await this.stopApp(id);
+    this.cleanupOld();
+    this.launch(id, openExternal);
+  }
+
+  // Removes old copies left by updates once no program is using them.
+  cleanupOld() {
+    const tools = this.toolsDir();
+    let names = [];
+    try { names = fs.readdirSync(tools); } catch { return; }
+    for (const n of names) {
+      if (!/^\..+\.old-\d+$/.test(n)) continue;
+      const dir = path.join(tools, n);
+      if (pidsUnder([dir]).length) continue;
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* try again next time */ }
+    }
   }
 
   // Installs or updates an app from a .zip / .tar.gz / .AppImage / folder on this PC (e.g. one ChatGPT made).
@@ -368,6 +411,24 @@ class Apps {
     if (a.open) { openExternal(/^https?:/.test(a.open) ? a.open : path.join(a.dir, a.open)); return; }
     throw new Error(`${a.name} has nothing to run`);
   }
+}
+
+// Finds running programs whose executable or working folder is inside one of these folders (Linux /proc).
+function pidsUnder(dirs) {
+  const pre = dirs.map((d) => path.resolve(d) + path.sep);
+  const out = [];
+  let ids = [];
+  try { ids = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)); } catch { return out; }
+  for (const p of ids) {
+    const pid = Number(p);
+    if (pid === process.pid) continue;
+    for (const link of ['exe', 'cwd']) {
+      let t = '';
+      try { t = fs.readlinkSync(`/proc/${p}/${link}`); } catch { continue; }
+      if (pre.some((x) => t.startsWith(x) || t === x.slice(0, -1))) { out.push(pid); break; }
+    }
+  }
+  return out;
 }
 
 // Identifies the Electron runtime in an app folder by the sizes of files every Electron build has.

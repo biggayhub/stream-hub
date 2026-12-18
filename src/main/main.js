@@ -116,7 +116,7 @@ function state() {
     toolsDir: toolsDir(),
     github: { user: secrets.githubUser || null, avatar: secrets.githubAvatar || null, clientIdSet: !!clientId() },
     hasPassword: !!secrets.recoveryPassword,
-    apps: apps.list().map((a) => (a.id === config.SELF_ID && !a.icon ? { ...a, icon: ICON } : a)),
+    apps: apps.list().map((a) => ({ ...(a.id === config.SELF_ID && !a.icon ? { ...a, icon: ICON } : a), restartNeeded: restartNeeded.has(a.id) })),
     busy,
     logFile: logFile(),
     obsRunning: obsRunning(),
@@ -190,10 +190,32 @@ async function refreshApps() {
   return state().apps;
 }
 
+// Tools that were updated while open (and OBS was running), waiting for a restart.
+const restartNeeded = new Set();
+function wasRunning(id) { try { return !!id && id !== config.SELF_ID && apps.runningPids(id).length > 0; } catch { return false; } }
+// After an update, an open tool still runs the old version. Restart it, unless OBS is open:
+// then the stream might be live, so ask instead.
+async function afterUpdate(id, running) {
+  if (!running) return;
+  const a = apps.findInstalled(id);
+  const name = a ? a.name : id;
+  if (obsRunning()) {
+    restartNeeded.add(id);
+    notify(`${name} updated`, `It's still running the old version so your stream isn't interrupted. Restart it from Stream Hub when you're ready.`);
+    return;
+  }
+  try {
+    await apps.restartApp(id, openLink);
+    restartNeeded.delete(id);
+    notify(`${name} restarted`, 'It\'s now running the new version.');
+  } catch (e) { log(`Restart of ${id} failed:`, e.message); restartNeeded.add(id); }
+}
+
 let stoppingInstall = false;
 async function installApp(id) {
   if (busy) throw new Error(busy.kind === 'backup' ? 'A backup is running. Pause it on the Backups page first.' : 'Wait for the current task to finish');
   stoppingInstall = false;
+  const running = wasRunning(id);
   setBusy({ kind: 'install', id, text: 'Starting', pct: 0 });
   try {
     try {
@@ -206,6 +228,8 @@ async function installApp(id) {
       throw e;
     }
     log(`Installed ${id}`);
+    setBusy(null);
+    await afterUpdate(id, running);
     if (id === config.SELF_ID && app.isPackaged) {
       // Hub just replaced its own files: start the new copy.
       notify('Stream Hub updated', 'Restarting the new version.');
@@ -273,6 +297,7 @@ function startTimers() {
   const tick = async () => {
     const s = store.get();
     const secrets = store.getSecrets();
+    try { apps.cleanupOld(); } catch { /* next time */ }
     if (!secrets.githubToken) return;
     if (secrets.recoveryPassword && !busy) {
       const last = s.backup.last ? Date.parse(s.backup.last) : 0;
@@ -405,13 +430,17 @@ function wire() {
     });
     if (r.canceled || !r.filePaths[0]) return null;
     setBusy({ kind: 'install', id: '', text: 'Installing', pct: 0 });
+    const runningBefore = new Set(apps.installed().filter((x) => wasRunning(x.id)).map((x) => x.id));
     try {
       const a = await apps.installFromFile(r.filePaths[0], (p) => setBusy({ kind: 'install', id: '', text: p.text, pct: p.pct }));
       log(`Installed ${a.id} from ${r.filePaths[0]}`);
+      setBusy(null);
+      await afterUpdate(a.id, runningBefore.has(a.id));
       return a.name;
     } finally { setBusy(null); pushState(); }
   });
   h('apps:launch', (id) => apps.launch(id, openLink));
+  h('apps:restart', async (id) => { await apps.restartApp(id, openLink); restartNeeded.delete(id); pushState(); return true; });
   h('apps:uninstall', (id, removeData) => { apps.uninstall(id, removeData); pushState(); });
   h('apps:openFolder', (id) => { const a = apps.findInstalled(id); shell.openPath(a ? a.dir : toolsDir()); });
   h('apps:addRepo', async (full) => {
@@ -490,6 +519,7 @@ app.whenReady().then(async () => {
   backups = new Backups({ gh, apps, store, cacheDir, log, version: app.getVersion(), ctx: () => ({ streamRoot: streamRoot(), toolsDir: toolsDir() }) });
   log(`Stream Hub ${app.getVersion()} starting. Stream folder: ${streamRoot()}`);
   recordSelf();
+  try { apps.cleanupOld(); } catch { /* next time */ }
   // A backup or restore that was cut off can leave files in the cache; remove them.
   for (const d of ['work', 'restore']) { try { fs.rmSync(path.join(cacheDir(), d), { recursive: true, force: true }); } catch { /* ignore */ } }
   log(`Sign-in storage: ${JSON.stringify(keyringInfo())}`);

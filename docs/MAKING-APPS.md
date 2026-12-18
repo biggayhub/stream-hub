@@ -13,7 +13,7 @@ Then paste the rest of this document under it.
 | To… | Mike does this in Stream Hub |
 |---|---|
 | **Install** | Apps → **Install from a file…** → picks the .zip. The app appears in the list and in the app menu. |
-| **Update** | Same button with the newer .zip. Stream Hub swaps in the new files and keeps the `data` folder (settings, logins). If the app lives on GitHub, an **Update** button appears by itself. |
+| **Update** | Same button with the newer .zip. Stream Hub swaps in the new files and keeps the `data` folder (settings, logins). If the app is open, Stream Hub closes it (SIGTERM, so save settings on exit) and starts the new version; while OBS is open it waits and shows a Restart button instead. If the app lives on GitHub, an **Update** button appears by itself. |
 | **Remove** | Apps → **⋯** next to the app → **Uninstall…**. Its settings are kept unless he ticks "Also delete its settings and login". |
 | **Open** | The **Open** button, or the app menu. |
 | **Back up** | Automatic: Stream Hub backs up every app's `data` folder (encrypted). |
