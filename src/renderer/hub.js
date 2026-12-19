@@ -105,6 +105,7 @@ function renderApps() {
     let status = '';
     if (a.installed && a.updateAvailable) status = `<span class="tag update">UPDATE ${esc(a.latestVersion)}</span>`;
     else if (a.installed && a.latestVersion) status = '<span class="tag ok">UP TO DATE</span>';
+    if (a.running) status += ' <span class="tag run">RUNNING</span>';
     const ver = a.installed ? `Version ${esc(a.installedVersion || '?')}` : (a.latestVersion ? `Version ${esc(a.latestVersion)} available` : 'No build published yet');
     const self = a.id === 'stream-hub';
     let actions = '';
@@ -146,6 +147,7 @@ function openMenu(e, a) {
   menuEl.className = 'menu';
   const self = a.id === 'stream-hub';
   menuEl.innerHTML = `
+    ${a.running && !self ? `<button data-m="restart">${icon('refresh')}Restart</button><button data-m="quit">${icon('close')}Quit</button>` : ''}
     <button data-m="folder">${icon('folder')}Show in folder</button>
     ${a.repo ? `<button data-m="github">${icon('github')}Open on GitHub</button>` : ''}
     ${a.canInstall && !self ? `<button data-m="reinstall">${icon('refresh')}Reinstall</button>` : ''}
@@ -158,6 +160,8 @@ function openMenu(e, a) {
     const m = ev.target.closest('[data-m]'); if (!m) return;
     closeMenu();
     if (m.dataset.m === 'folder') safe('openFolder', a.id);
+    if (m.dataset.m === 'restart') { if (await safe('restartApp', a.id) !== undefined) toast(`${a.name} restarted`, 'ok'); }
+    if (m.dataset.m === 'quit') { if (await safe('quitApp', a.id) !== undefined) toast(`${a.name} closed`); }
     if (m.dataset.m === 'github') window.hub.openLink(`https://github.com/${a.repo}`);
     if (m.dataset.m === 'reinstall') install(a.id);
     if (m.dataset.m === 'remove') {

@@ -191,6 +191,8 @@ class Apps {
         notes: r ? r.notes : '',
         icon: (r && r.icon) || localIcon || (fs.existsSync(iconCached) ? iconCached : null),
         hasRun: !!(m.run || m.open),
+        running: !!(i && i.run && this.runningPids(i, { fresh: false }).length),
+        runningOld: !!(i && i.run && this.runningPids(i, { fresh: false, oldOnly: true }).length),
         data: m.data,
       };
     }).sort((a, b) => a.name.localeCompare(b.name));
@@ -304,13 +306,13 @@ class Apps {
   }
 
   // Process ids of a tool that's open right now (including an older copy left from an update).
-  runningPids(id) {
-    const a = this.findInstalled(id);
+  runningPids(id, { fresh = true, oldOnly = false } = {}) {
+    const a = typeof id === 'object' ? id : this.findInstalled(id);
     if (!a) return [];
     const tools = this.toolsDir();
-    const dirs = [a.dir];
+    const dirs = oldOnly ? [] : [a.dir];
     try { for (const n of fs.readdirSync(tools)) if (n.startsWith(`.${path.basename(a.dir)}.old-`)) dirs.push(path.join(tools, n)); } catch { /* none */ }
-    return pidsUnder(dirs);
+    return dirs.length ? pidsUnder(dirs, fresh) : [];
   }
 
   // Closes a tool politely, then firmly if it doesn't close within 8 seconds.
@@ -414,21 +416,33 @@ class Apps {
 }
 
 // Finds running programs whose executable or working folder is inside one of these folders (Linux /proc).
-function pidsUnder(dirs) {
-  const pre = dirs.map((d) => path.resolve(d) + path.sep);
-  const out = [];
+// Looks at the program file, working folder and command line (e.g. "python3 /…/Tools/App/main.py").
+const NOT_TOOLS = new Set(['bash', 'fish', 'zsh', 'konsole', 'yakuake', 'dolphin', 'kate', 'kwrite', 'code', 'codium', 'nano', 'vim', 'nvim', 'ark', 'less', 'git', 'alacritty', 'kitty', 'gnome-terminal-', 'xterm']);
+let procCache = { at: 0, list: [] };
+function procList() {
+  if (Date.now() - procCache.at < 1500) return procCache.list;
+  const list = [];
   let ids = [];
-  try { ids = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)); } catch { return out; }
+  try { ids = fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p)); } catch { ids = []; }
   for (const p of ids) {
     const pid = Number(p);
-    if (pid === process.pid) continue;
-    for (const link of ['exe', 'cwd']) {
-      let t = '';
-      try { t = fs.readlinkSync(`/proc/${p}/${link}`); } catch { continue; }
-      if (pre.some((x) => t.startsWith(x) || t === x.slice(0, -1))) { out.push(pid); break; }
-    }
+    if (pid === process.pid || pid === process.ppid) continue;
+    // Terminals, shells, editors and file managers just "looking at" a tool's folder aren't the tool.
+    let comm = '';
+    try { comm = fs.readFileSync(`/proc/${p}/comm`, 'utf8').trim(); } catch { continue; }
+    if (NOT_TOOLS.has(comm)) continue;
+    const paths = [];
+    for (const link of ['exe', 'cwd']) { try { paths.push(fs.readlinkSync(`/proc/${p}/${link}`).replace(/ \(deleted\)$/, '')); } catch { /* not ours */ } }
+    try { for (const arg of fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0')) if (arg.startsWith('/')) paths.push(arg); } catch { /* gone */ }
+    if (paths.length) list.push({ pid, paths });
   }
-  return out;
+  procCache = { at: Date.now(), list };
+  return list;
+}
+function pidsUnder(dirs, fresh = true) {
+  if (fresh) procCache.at = 0;
+  const pre = dirs.map((d) => path.resolve(d));
+  return procList().filter((pr) => pr.paths.some((t) => pre.some((x) => t === x || t.startsWith(x + path.sep)))).map((pr) => pr.pid);
 }
 
 // Identifies the Electron runtime in an app folder by the sizes of files every Electron build has.

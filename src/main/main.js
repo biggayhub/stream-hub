@@ -116,7 +116,7 @@ function state() {
     toolsDir: toolsDir(),
     github: { user: secrets.githubUser || null, avatar: secrets.githubAvatar || null, clientIdSet: !!clientId(), expired: !!secrets.githubTokenBad, locked: !!store.secretsLocked },
     hasPassword: !!secrets.recoveryPassword,
-    apps: apps.list().map((a) => ({ ...(a.id === config.SELF_ID && !a.icon ? { ...a, icon: ICON } : a), restartNeeded: restartNeeded.has(a.id) })),
+    apps: apps.list().map((a) => ({ ...(a.id === config.SELF_ID && !a.icon ? { ...a, icon: ICON } : a), restartNeeded: restartNeeded.has(a.id) || !!a.runningOld })),
     busy,
     logFile: logFile(),
     obsRunning: obsRunning(),
@@ -440,6 +440,7 @@ function wire() {
     } finally { setBusy(null); pushState(); }
   });
   h('apps:launch', (id) => apps.launch(id, openLink));
+  h('apps:quit', async (id) => { await apps.stopApp(id); restartNeeded.delete(id); apps.cleanupOld(); pushState(); return true; });
   h('apps:restart', async (id) => { await apps.restartApp(id, openLink); restartNeeded.delete(id); pushState(); return true; });
   h('apps:uninstall', (id, removeData) => { apps.uninstall(id, removeData); pushState(); });
   h('apps:openFolder', (id) => { const a = apps.findInstalled(id); shell.openPath(a ? a.dir : toolsDir()); });
@@ -533,6 +534,15 @@ app.whenReady().then(async () => {
   setInterval(checkSignIn, 6 * 3600 * 1000);
   recordSelf();
   try { apps.cleanupOld(); } catch { /* next time */ }
+  // Keep the RUNNING / Restart badges current while the window is open.
+  let runSig = '';
+  setInterval(() => {
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    try {
+      const sig = apps.list().map((a) => `${a.id}:${a.running ? 1 : 0}${a.runningOld ? 1 : 0}`).join(',');
+      if (sig !== runSig) { runSig = sig; pushState(); }
+    } catch { /* ignore */ }
+  }, 5000);
   // A backup or restore that was cut off can leave files in the cache; remove them.
   for (const d of ['work', 'restore']) { try { fs.rmSync(path.join(cacheDir(), d), { recursive: true, force: true }); } catch { /* ignore */ } }
   log(`Sign-in storage: ${JSON.stringify(keyringInfo())}`);

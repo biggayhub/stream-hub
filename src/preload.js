@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('hub', {
   installFile: call('apps:installFile'),
   launch: call('apps:launch'),
   restartApp: call('apps:restart'),
+  quitApp: call('apps:quit'),
   uninstall: call('apps:uninstall'),
   openFolder: call('apps:openFolder'),
   addRepo: call('apps:addRepo'),
